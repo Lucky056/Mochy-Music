@@ -408,6 +408,8 @@ const val SkipBlendAheadMax = 4
 
 // a music video plays its song's studio upload when there is one, without the video's skits and sound effects
 val StudioForVideosKey = booleanPreferencesKey("studioForVideos")
+// fast start: youtube starts a song at once while a lossless provider ahead of it is asked, then the lossless copy fades in
+val FastStartUpgradeKey = booleanPreferencesKey("fastStartUpgrade")
 
 const val TransportFadeDefaultSeconds = 2f
 const val TransportFadeMinSeconds = 0.5f
@@ -1467,6 +1469,11 @@ val MonochromeInstancesKey = stringPreferencesKey("monochromeInstances")
 val MusicHapticsEnabledKey = booleanPreferencesKey("musicHapticsEnabled")
 val MusicHapticsSensitivityKey = stringPreferencesKey("musicHapticsSensitivity")
 val HapticFocusKey = stringPreferencesKey("hapticFocus")
+// tactile feedback across app controls (buttons, tabs, switches, player), on by default with gentle intensity
+val HapticsEnabledKey = booleanPreferencesKey("uiHapticsEnabled")
+val HapticStrengthKey = stringPreferencesKey("uiHapticStrength")
+
+enum class HapticStrength { GENTLE, STRONG }
 val HideAudioQualityBadgeKey = booleanPreferencesKey("hideAudioQualityBadge")
 
 val DisableBlurKey = booleanPreferencesKey("disableBlur")
