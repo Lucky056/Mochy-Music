@@ -23,7 +23,10 @@ class KurlResolver(
 ) : LinkResolver {
     private val kurlUrl = kurlUrl(endpoint)
 
-    override suspend fun resolve(sourceUrl: String, target: StreamingPlatform): ResolvedLink {
+    override suspend fun resolve(sourceUrl: String, target: StreamingPlatform): ResolvedLink =
+        resolve(sourceUrl, target, null)
+
+    override suspend fun resolve(sourceUrl: String, target: StreamingPlatform, hint: SourceHint?): ResolvedLink {
         val body = buildJsonObject {
             put("url", sourceUrl)
             put("target_platform", target.id)
@@ -66,6 +69,10 @@ class KurlResolver(
         } catch (_: Exception) {
             false
         }
+        // Kurl labels some rescue-search hits "isrc", so its word alone never makes a link "exact". A direct link
+        // from a via that points at one recording, and that plainly matches this song, is shown as reported.
+        val viaCanReport = via?.lowercase()?.let { it in REPORTED_VIAS } == true
+        val reported = !verified && viaCanReport && matchesHint(hint, title, artist)
         return ResolvedLink(
             platform = target,
             url = url,
@@ -74,11 +81,25 @@ class KurlResolver(
             exact = verified,
             via = via,
             resolver = name,
+            reported = reported,
         )
+    }
+
+    private fun matchesHint(hint: SourceHint?, title: String?, artist: String?): Boolean {
+        // A reported direct link is still unverified, but we only label it when both sides contain
+        // enough metadata for a strict comparison. Missing metadata must never count as a match.
+        if (hint == null || hint.title.isBlank() || title.isNullOrBlank() || artist.isNullOrBlank()) return false
+        val knownArtists = hint.artists.filter { it.isNotBlank() }.joinToString(", ")
+        if (knownArtists.isBlank()) return false
+        return TrackMatching.canonicalTitle(hint.title) == TrackMatching.canonicalTitle(title) &&
+            TrackMatching.artistsMatchStrict(knownArtists, artist)
     }
 
     companion object {
         private const val PATH = "/api/kurl"
+
+        // "search" is only a search page, so it never counts as a direct link
+        private val REPORTED_VIAS = setOf("isrc", "upc", "direct", "name", "search_api")
 
         /** Turns what a user pastes (a base URL or the full /api/kurl URL) into the request URL, or null if unusable. */
         fun normalizeEndpoint(raw: String): String? {

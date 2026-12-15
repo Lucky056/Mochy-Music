@@ -15,6 +15,7 @@
     <string name="streaming_share_try_again">Try again</string>
     <string name="streaming_share_copied">%1$s link copied</string>
     <string name="streaming_share_found_by">Found by %1$s</string>
+    <string name="streaming_share_reported">Found by %1$s, not independently verified by Mochy</string>
     <string name="streaming_share_approximate">Approximate: this opens a search on %1$s, not the exact track</string>
     <string name="streaming_share_no_resolver">No link resolver is turned on. Enable one in Settings, under Share to streaming apps.</string>
     <string name="streaming_share_offline">Can\'t reach the link resolvers. Check your connection and try again.</string>

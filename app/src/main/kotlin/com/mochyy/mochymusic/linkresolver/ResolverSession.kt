@@ -27,6 +27,7 @@ class ResolverSession(
     private val timeoutMs: Long = DEFAULT_TIMEOUT_MS,
     private val fallbackDelayMs: Long = DEFAULT_FALLBACK_DELAY_MS,
     private val allowApproximateResults: Boolean = false,
+    private val hint: SourceHint? = null,
 ) {
     private val lock = Mutex()
     private val found = mutableMapOf<StreamingPlatform, ResolvedLink>()
@@ -35,10 +36,11 @@ class ResolverSession(
 
     suspend fun resolve(target: StreamingPlatform): ResolvedLink = lock.withLock {
         found[target]?.let { cached ->
-            if (cached.exact || allowApproximateResults) return@withLock cached
+            if (cached.exact || cached.reported || allowApproximateResults) return@withLock cached
         }
         val failures = mutableListOf<ResolveAttempt>()
         var approximate = found[target]
+        var reported: ResolvedLink? = null
         if (resolvers.isEmpty()) throw ResolveFailure(failures)
 
         // Strictly sequential: Mochy Native owns the first attempt. A configured fallback timeout
@@ -54,8 +56,17 @@ class ResolverSession(
                 found[target] = link
                 return@withLock link
             }
+            // A direct link the resolver vouches for but Mochy couldn't verify beats any search page.
+            if (link.reported) {
+                reported = reported ?: link
+                continue
+            }
             // Keep a search URL only as the final last resort. It never blocks a later exact result.
             approximate = approximate ?: link
+        }
+        reported?.let {
+            found[target] = it
+            return@withLock it
         }
         if (allowApproximateResults && approximate != null) {
             approximate.also { found[target] = it }
@@ -72,7 +83,7 @@ class ResolverSession(
         val resolver = resolvers[index]
         if ((index to target) in down || (index to target) in missing) return null
         try {
-            return withTimeout(attemptTimeoutMs.coerceAtLeast(1L)) { resolver.resolve(sourceUrl, target) }
+            return withTimeout(attemptTimeoutMs.coerceAtLeast(1L)) { resolver.resolve(sourceUrl, target, hint) }
         } catch (e: TimeoutCancellationException) {
             down += index to target
             failures += ResolveAttempt(resolver.name, ResolveException.Kind.TIMEOUT, "timed out")

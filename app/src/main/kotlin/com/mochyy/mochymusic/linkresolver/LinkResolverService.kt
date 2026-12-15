@@ -32,7 +32,7 @@ object LinkResolverService {
 
     /** Native always runs first; each configured Kurl endpoint runs only after Native finishes or times out. */
     @Synchronized
-    fun session(context: Context, sourceUrl: String): ResolverSession {
+    fun session(context: Context, sourceUrl: String, hint: SourceHint? = null): ResolverSession {
         val enabled = configs(context).filter { it.enabled }
         val nativeTimeout = context.dataStore.get(LinkResolverFallbackDelaySecondsKey, 8).coerceIn(1, 10)
         val allowApproximate = context.dataStore.get(AllowApproximateResultsKey, false)
@@ -43,7 +43,7 @@ object LinkResolverService {
         val kurlTokenHash = context.dataStore.get(NativeKurlAccessTokenKey, "").hashCode()
         val key = listOf(
             ResolverConfigs.encode(enabled), nativeTimeout, allowApproximate, strict,
-            isrcFirst, versionDetection, kurlTokenHash, sourceUrl,
+            isrcFirst, versionDetection, kurlTokenHash, sourceUrl, hint,
         ).joinToString("|")
         val create = {
             ResolverSession(
@@ -51,6 +51,7 @@ object LinkResolverService {
                 sourceUrl,
                 fallbackDelayMs = nativeTimeout * 1_000L,
                 allowApproximateResults = allowApproximate,
+                hint = hint,
             )
         }
         return if (cacheEnabled) sessions.getOrPut(key, create) else {

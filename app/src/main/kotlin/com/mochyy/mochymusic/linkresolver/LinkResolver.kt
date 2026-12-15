@@ -18,8 +18,9 @@ enum class StreamingPlatform(val id: String, val label: String) {
 }
 
 /**
- * One destination link. [exact] is false when the resolver could only hand back a search page on the
- * platform search page (native or external), so the session keeps looking and only returns it as a last resort.
+ * One destination link. [exact] means Mochy verified the recording itself. [reported] is a direct track link
+ * from an external resolver that Mochy could not verify on its own, so the UI labels it. When both are false
+ * the resolver could only hand back a search page, so the session keeps looking and returns it as a last resort.
  */
 data class ResolvedLink(
     val platform: StreamingPlatform,
@@ -29,6 +30,7 @@ data class ResolvedLink(
     val exact: Boolean,
     val via: String?,
     val resolver: String,
+    val reported: Boolean = false,
 )
 
 class ResolveException(val kind: Kind, message: String, cause: Throwable? = null) : Exception(message, cause) {
@@ -40,6 +42,10 @@ interface LinkResolver {
     val name: String
 
     suspend fun resolve(sourceUrl: String, target: StreamingPlatform): ResolvedLink
+
+    /** Same, with what Mochy already knows about the song. Resolvers that can use it override this. */
+    suspend fun resolve(sourceUrl: String, target: StreamingPlatform, hint: SourceHint?): ResolvedLink =
+        resolve(sourceUrl, target)
 }
 
 // only https links are accepted from a resolver, so a custom endpoint can't hand back intent: or javascript: URLs

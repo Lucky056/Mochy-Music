@@ -8,6 +8,7 @@ import com.mochyy.mochymusic.module.catalog.SearchFilter
 import com.mochyy.mochymusic.module.catalog.SongItem
 import com.mochyy.mochymusic.constants.NativeAppleMusicDeveloperTokenKey
 import com.mochyy.mochymusic.constants.NativeYouTubeApiKey
+import com.mochyy.mochymusic.constants.ResolverDiagnosticsKey
 import com.mochyy.mochymusic.constants.StrictRecordingVerificationKey
 import com.mochyy.mochymusic.constants.IsrcFirstMatchingKey
 import com.mochyy.mochymusic.constants.VersionDetectionKey
@@ -16,7 +17,6 @@ import com.mochyy.mochymusic.utils.get
 import java.net.URI
 import java.net.URLDecoder
 import java.net.URLEncoder
-import java.text.Normalizer
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
@@ -26,6 +26,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import timber.log.Timber
 
 /**
  * Mochy's first-party resolver. It reads source metadata, searches destination catalogs, and accepts
@@ -49,12 +50,18 @@ class MochyNativeResolver(
     private val versionDetection = context?.dataStore?.get(VersionDetectionKey, true) ?: true
     override val name: String = "Mochy Native"
 
-    override suspend fun resolve(sourceUrl: String, target: StreamingPlatform): ResolvedLink {
+    // one resolver serves one session, so what it learns about the source is kept for the other destinations
+    private val enriched = HashMap<String, TrackMetadata?>()
+
+    override suspend fun resolve(sourceUrl: String, target: StreamingPlatform): ResolvedLink =
+        resolve(sourceUrl, target, null)
+
+    override suspend fun resolve(sourceUrl: String, target: StreamingPlatform, hint: SourceHint?): ResolvedLink {
         if (!isSafeLink(sourceUrl)) {
             throw ResolveException(ResolveException.Kind.INVALID_RESPONSE, "Source must be an HTTPS link")
         }
 
-        val source = sourceMetadata(sourceUrl)
+        val source = enrichedSource(sourceUrl, hint)
             ?: throw ResolveException(ResolveException.Kind.NOT_FOUND, "Mochy Native could not read this track's metadata")
 
         val exact = when (target) {
@@ -83,6 +90,63 @@ class MochyNativeResolver(
     }
 
     /**
+     * Title, artists and duration come from what Mochy already knows when it is given (the URL often has none of
+     * them), the ISRC from the source's own catalog, or else from a Deezer recording that matches on metadata.
+     */
+    private suspend fun enrichedSource(sourceUrl: String, hint: SourceHint?): TrackMetadata? {
+        val key = "$sourceUrl|${hint?.title}|${hint?.artists}|${hint?.durationMs}"
+        synchronized(enriched) { if (enriched.containsKey(key)) return enriched[key] }
+        val fromUrl = sourceMetadata(sourceUrl)
+        val hintedArtists = hint?.artists.orEmpty().filter { it.isNotBlank() }.joinToString(", ")
+        // Never attach an ISRC from the URL to unrelated player metadata. A URL can be stale or
+        // point at a different recording; only reuse its ISRC after title and full artist credits agree.
+        val urlMetadataMatchesHint = hint != null && hint.title.isNotBlank() &&
+            hintedArtists.isNotBlank() && fromUrl != null &&
+            sameTitle(hint.title, fromUrl.title) &&
+            TrackMatching.artistsMatchStrict(hintedArtists, fromUrl.artist)
+        val base = if (hint != null && hint.title.isNotBlank()) {
+            TrackMetadata(
+                title = hint.title,
+                artist = hintedArtists.ifBlank { fromUrl?.artist.orEmpty() },
+                durationMs = hint.durationMs?.takeIf { it > 0L } ?: fromUrl?.durationMs,
+                isrc = fromUrl?.isrc?.takeIf { urlMetadataMatchesHint },
+            )
+        } else {
+            fromUrl
+        }
+        val result = base?.let { if (it.isrc == null) it.copy(isrc = deezerIsrc(it)) else it }
+        synchronized(enriched) { enriched[key] = result }
+        return result
+    }
+
+    /** Deezer is keyless and lists the ISRC on a track page, so it can stand in for a source that doesn't expose one. */
+    private suspend fun deezerIsrc(source: TrackMetadata): String? {
+        if (source.artist.isBlank()) return null
+        val verified = deezerSearch(source).orEmpty().filter { candidate ->
+            val title = candidate.string("title") ?: return@filter false
+            val artist = candidate.objectAt("artist")?.string("name") ?: return@filter false
+            isVerifiedMetadataMatch(source, title, artist, candidate.long("duration")?.times(1_000L))
+        }
+        for (candidate in verified.take(3)) {
+            val id = candidate.string("id") ?: continue
+            val isrc = getJson("https://api.deezer.com/track/$id")?.string("isrc")?.normalizeIsrc()
+            if (isrc != null) return isrc
+        }
+        return null
+    }
+
+    private suspend fun deezerSearch(source: TrackMetadata): List<JsonElement>? {
+        val primary = source.queryArtist
+        val advanced = buildString {
+            append("track:\"").append(source.title.replace("\"", "")).append('"')
+            if (primary.isNotBlank()) append(" artist:\"").append(primary.replace("\"", "")).append('"')
+        }
+        val strict = getJson("https://api.deezer.com/search/track?q=${encode(advanced)}&limit=20")?.array("data")
+        if (!strict.isNullOrEmpty()) return strict
+        return getJson("https://api.deezer.com/search/track?q=${encode("$primary ${source.title}".trim())}&limit=20")?.array("data")
+    }
+
+    /**
      * Independently verifies a Kurl result. Kurl's `via` field and response metadata are not trusted
      * as proof: Mochy reads both source and destination catalog metadata and requires matching ISRCs.
      */
@@ -98,9 +162,9 @@ class MochyNativeResolver(
         val candidate = sourceMetadata(resolvedUrl) ?: return false
         val sourceIsrc = source.isrc ?: return false
         if (candidate.isrc != sourceIsrc) return false
-        if (normalize(source.title) != normalize(candidate.title) || normalize(source.artist) != normalize(candidate.artist)) return false
-        if (candidateTitle != null && normalize(candidateTitle) != normalize(source.title)) return false
-        if (candidateArtist != null && normalize(candidateArtist) != normalize(source.artist)) return false
+        if (!sameTitle(source.title, candidate.title) || !TrackMatching.artistsMatchStrict(source.artist, candidate.artist)) return false
+        if (candidateTitle != null && !sameTitle(candidateTitle, source.title)) return false
+        if (candidateArtist != null && !TrackMatching.artistsMatchStrict(candidateArtist, source.artist)) return false
         return !hasVersionConflict(source.title, candidate.title)
     }
 
@@ -246,7 +310,7 @@ class MochyNativeResolver(
                 ?.array("data").orEmpty().firstOrNull { it.objectAt("attributes")?.string("isrc")?.normalizeIsrc() == isrc }
         }
         val candidates = byIsrc?.let(::listOf) ?: getJson(
-            "https://api.music.apple.com/v1/catalog/us/search?types=songs&limit=25&term=${encode("${source.title} ${source.artist}")}", headers,
+            "https://api.music.apple.com/v1/catalog/us/search?types=songs&limit=25&term=${encode("${source.title} ${source.queryArtist}")}", headers,
         )?.objectAt("results")?.objectAt("songs")?.array("data").orEmpty()
         val best = candidates.mapNotNull { item ->
             val attrs = item.objectAt("attributes") ?: return@mapNotNull null
@@ -267,8 +331,7 @@ class MochyNativeResolver(
         val byIsrc = isrc?.let { code ->
             getJson("https://api.deezer.com/track/isrc:$code")?.takeIf { it.string("isrc")?.normalizeIsrc() == code }
         }
-        val item = byIsrc ?: getJson("https://api.deezer.com/search/track?q=${encode("track:${source.title} artist:${source.artist}")}&limit=20")
-            ?.array("data").orEmpty().mapNotNull { candidate ->
+        val item = byIsrc ?: deezerSearch(source).orEmpty().mapNotNull { candidate ->
                 val title = candidate.string("title") ?: return@mapNotNull null
                 val artist = candidate.objectAt("artist")?.string("name") ?: return@mapNotNull null
                 val candidateIsrc = candidate.string("isrc")?.normalizeIsrc()
@@ -289,9 +352,9 @@ class MochyNativeResolver(
 
     private suspend fun searchSpotify(source: TrackMetadata): ResolvedLink? {
         val token = spotifyToken() ?: return null
-        val queries = listOfNotNull(source.isrc?.let { "isrc:$it" }, "track:${source.title} artist:${source.artist}").distinct()
+        val queries = listOfNotNull(source.isrc?.let { "isrc:$it" }, "${source.title} ${source.queryArtist}").distinct()
         val items = queries.flatMap { query ->
-            getJson("https://api.spotify.com/v1/search?q=${encode(query)}&type=track&limit=20&market=US", mapOf("Authorization" to "Bearer $token"))
+            getJson("https://api.spotify.com/v1/search?q=${encode(query)}&type=track&limit=10&market=US", mapOf("Authorization" to "Bearer $token"))
                 ?.objectAt("tracks")?.array("items").orEmpty()
         }.distinctBy { it.string("id") }
         val best = items.mapNotNull { item ->
@@ -326,7 +389,7 @@ class MochyNativeResolver(
 
     private suspend fun searchSoundCloud(source: TrackMetadata): ResolvedLink? {
         val token = soundCloudToken() ?: return null
-        val queries = listOfNotNull(source.isrc, "${source.title} ${source.artist}").distinct()
+        val queries = listOfNotNull(source.isrc, "${source.title} ${source.queryArtist}").distinct()
         val tracks = queries.flatMap { query ->
             getJson("https://api.soundcloud.com/tracks?q=${encode(query)}&limit=50&linked_partitioning=true", mapOf("Authorization" to "OAuth $token"))
                 ?.array("collection").orEmpty()
@@ -353,7 +416,7 @@ class MochyNativeResolver(
      */
     private suspend fun searchPandora(source: TrackMetadata): ResolvedLink? {
         if (source.artist.isBlank()) return null
-        val query = "${source.title} ${source.artist}"
+        val query = "${source.title} ${source.queryArtist}"
         val body = org.json.JSONObject()
             .put("query", query)
             .put("types", org.json.JSONArray().put("TR"))
@@ -401,7 +464,7 @@ class MochyNativeResolver(
     private suspend fun searchYouTubeMusic(source: TrackMetadata): ResolvedLink? {
         if (source.artist.isBlank()) return null
         if (CatalogBackend.isAvailable.value) {
-            val candidates = CatalogBackend.search("${source.title} ${source.artist}", SearchFilter.FILTER_SONG)
+            val candidates = CatalogBackend.search("${source.title} ${source.queryArtist}", SearchFilter.FILTER_SONG)
                 .getOrNull()?.items.orEmpty().filterIsInstance<SongItem>()
             val best = candidates.distinctBy { it.id }.mapNotNull { song ->
                 if (!song.id.matches(Regex("[A-Za-z0-9_-]{11}"))) return@mapNotNull null
@@ -425,7 +488,7 @@ class MochyNativeResolver(
             ?: context?.dataStore?.get(NativeYouTubeApiKey, "")?.takeIf { it.isNotBlank() }
             ?: return null
         val search = getJson(
-            "https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&videoCategoryId=10&maxResults=25&q=${encode("${source.title} ${source.artist}")}",
+            "https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&videoCategoryId=10&maxResults=25&q=${encode("${source.title} ${source.queryArtist}")}",
             mapOf("X-Goog-Api-Key" to apiKey),
         ) ?: return null
         val ids = search.array("items").orEmpty().mapNotNull { it.objectAt("id")?.string("videoId") }
@@ -455,7 +518,7 @@ class MochyNativeResolver(
             ?: context?.dataStore?.get(NativeYouTubeApiKey, "")?.takeIf { it.isNotBlank() }
             ?: return null
         val search = getJson(
-            "https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&videoCategoryId=10&maxResults=25&q=${encode("${source.title} ${source.artist}")}",
+            "https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&videoCategoryId=10&maxResults=25&q=${encode("${source.title} ${source.queryArtist}")}",
             mapOf("X-Goog-Api-Key" to apiKey),
         ) ?: return null
         val ids = search.array("items").orEmpty().mapNotNull { it.objectAt("id")?.string("videoId") }
@@ -485,7 +548,14 @@ class MochyNativeResolver(
                 headers = mapOf("Accept" to "application/json", "User-Agent" to "MochyMusic/1.0 (native link resolver)") + headers,
             ),
         )
-        if (response.code !in 200..299) return null
+        if (response.code !in 200..299) {
+            if (context?.dataStore?.get(ResolverDiagnosticsKey, false) == true) {
+                // host and path only: query strings can carry the track being looked up
+                val where = runCatching { URI(url).let { it.host + it.path } }.getOrDefault("?")
+                Timber.tag("LinkResolver").w("Native lookup got HTTP %d from %s", response.code, where)
+            }
+            return null
+        }
         return parseObject(response.body)
     }
 
@@ -513,8 +583,9 @@ class MochyNativeResolver(
     ): Boolean {
         if (source.isrc != null && candidateIsrc != null) {
             if (candidateIsrc != source.isrc) return false
-            if (hasVersionConflict(source.title, candidateTitle)) return false
+            // the same ISRC is the same recording, so a title suffix such as "Remastered" is not another version
             if (isrcFirstMatching) return true
+            if (hasVersionConflict(source.title, candidateTitle)) return false
         }
         if (!strictRecordingVerification) return score(source, candidateTitle, candidateArtist, candidateDurationMs) >= EXACT_MATCH_THRESHOLD
         return isVerifiedMetadataMatch(source, candidateTitle, candidateArtist, candidateDurationMs)
@@ -524,11 +595,11 @@ class MochyNativeResolver(
     private fun isVerifiedPandoraMatch(source: TrackMetadata, title: String, artist: String, candidateIsrc: String?): Boolean {
         if (source.isrc != null && candidateIsrc != null) {
             if (candidateIsrc != source.isrc) return false
-            if (hasVersionConflict(source.title, title)) return false
             if (isrcFirstMatching) return true
+            if (hasVersionConflict(source.title, title)) return false
         }
         if (!strictRecordingVerification) return score(source, title, artist, null) >= EXACT_MATCH_THRESHOLD
-        return normalize(source.title) == normalize(title) && normalize(source.artist) == normalize(artist) &&
+        return sameTitle(source.title, title) && TrackMatching.artistsMatchStrict(source.artist, artist) &&
             !hasVersionConflict(source.title, title)
     }
 
@@ -544,16 +615,16 @@ class MochyNativeResolver(
         }
         val sourceDuration = source.durationMs ?: return false
         val targetDuration = candidateDurationMs ?: return false
-        return normalize(source.title) == normalize(candidateTitle) &&
-            normalize(source.artist) == normalize(candidateArtist) &&
-            kotlin.math.abs(sourceDuration - targetDuration) <= 2_000L &&
+        return sameTitle(source.title, candidateTitle) &&
+            TrackMatching.artistsMatchStrict(source.artist, candidateArtist) &&
+            kotlin.math.abs(sourceDuration - targetDuration) <= DURATION_TOLERANCE_MS &&
             !hasVersionConflict(source.title, candidateTitle)
     }
 
     private fun score(source: TrackMetadata, title: String, artist: String, durationMs: Long?): Double {
         if (hasVersionConflict(source.title, title)) return 0.0
-        val titleScore = similarity(normalize(source.title), normalize(title))
-        val artistScore = similarity(normalize(source.artist), normalize(artist))
+        val titleScore = similarity(TrackMatching.canonicalTitle(source.title), TrackMatching.canonicalTitle(title))
+        val artistScore = if (TrackMatching.artistsMatch(source.artist, artist)) 1.0 else similarity(normalize(source.artist), normalize(artist))
         val durationScore = if (source.durationMs != null && durationMs != null) {
             val difference = kotlin.math.abs(source.durationMs - durationMs)
             when {
@@ -573,7 +644,7 @@ class MochyNativeResolver(
         if (!versionDetection) return false
         val markers = listOf(
             "live", "remix", "acoustic", "instrumental", "karaoke",
-            "sped up", "slowed", "demo", "radio edit", "remastered",
+            "sped up", "slowed", "demo", "radio edit",
         )
         val left = normalize(source)
         val right = normalize(candidate)
@@ -582,30 +653,10 @@ class MochyNativeResolver(
         }
     }
 
-    private fun normalize(value: String): String {
-        // Fold Latin accents without deleting combining marks used by scripts such as Devanagari.
-        val decomposed = Normalizer.normalize(value.lowercase(Locale.ROOT), Normalizer.Form.NFD)
-        val normalized = StringBuilder()
-        var previousBaseWasLatin = false
-        decomposed.codePoints().forEach { codePoint ->
-            val type = Character.getType(codePoint)
-            val isMark = type == Character.NON_SPACING_MARK.toInt() ||
-                type == Character.COMBINING_SPACING_MARK.toInt() ||
-                type == Character.ENCLOSING_MARK.toInt()
-            when {
-                isMark -> if (!previousBaseWasLatin) normalized.appendCodePoint(codePoint)
-                Character.isLetterOrDigit(codePoint) -> {
-                    normalized.appendCodePoint(codePoint)
-                    previousBaseWasLatin = Character.UnicodeScript.of(codePoint) == Character.UnicodeScript.LATIN
-                }
-                else -> {
-                    normalized.append(' ')
-                    previousBaseWasLatin = false
-                }
-            }
-        }
-        return normalized.toString().trim().replace(Regex("\\s+"), " ")
-    }
+    private fun normalize(value: String): String = TrackMatching.normalize(value)
+
+    private fun sameTitle(left: String, right: String): Boolean =
+        TrackMatching.canonicalTitle(left) == TrackMatching.canonicalTitle(right)
 
     private fun similarity(left: String, right: String): Double {
         if (left.isBlank() || right.isBlank()) return 0.0
@@ -660,7 +711,10 @@ class MochyNativeResolver(
             }
         }
 
-    private data class TrackMetadata(val title: String, val artist: String, val durationMs: Long?, val isrc: String? = null)
+    private data class TrackMetadata(val title: String, val artist: String, val durationMs: Long?, val isrc: String? = null) {
+        /** The lead artist, which is what a catalog search wants; a credit like "A, B" finds fewer songs. */
+        val queryArtist: String get() = TrackMatching.primaryArtistRaw(artist)
+    }
     private data class Candidate(val url: String, val title: String, val artist: String, val score: Double, val isrcMatched: Boolean = false)
 
     private fun JsonElement.string(key: String): String? =
@@ -672,5 +726,7 @@ class MochyNativeResolver(
 
     companion object {
         private const val EXACT_MATCH_THRESHOLD = 0.88
+        // catalogs round durations to whole seconds, so two honest listings can differ by a couple of seconds
+        private const val DURATION_TOLERANCE_MS = 3_000L
     }
 }

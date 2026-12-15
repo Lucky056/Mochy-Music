@@ -252,6 +252,24 @@ class KurlResolverTest {
     }
 
     @Test
+    fun kurlReportedLinkRequiresCompleteMatchingHint() = runBlocking {
+        val body = """{"status":"success","data":{"title":"Song","artist":"Artist","resolved_url":"https://open.spotify.com/track/1","via":"isrc"}}"""
+        val resolver = kurl(transport(200, body))
+        val matching = resolver.resolve(SOURCE, StreamingPlatform.SPOTIFY, SourceHint("Song", listOf("Artist"), 210_000))
+        assertTrue(matching.reported)
+        assertFalse(matching.exact)
+
+        val missingHint = resolver.resolve(SOURCE, StreamingPlatform.SPOTIFY, null)
+        assertFalse(missingHint.reported)
+        val missingArtist = resolver.resolve(SOURCE, StreamingPlatform.SPOTIFY, SourceHint("Song", emptyList(), 210_000))
+        assertFalse(missingArtist.reported)
+        val differentTrack = resolver.resolve(SOURCE, StreamingPlatform.SPOTIFY, SourceHint("Another Song", listOf("Artist"), 210_000))
+        assertFalse(differentTrack.reported)
+        val partialArtist = resolver.resolve(SOURCE, StreamingPlatform.SPOTIFY, SourceHint("Song", listOf("Artist", "Guest"), 210_000))
+        assertFalse(partialArtist.reported)
+    }
+
+    @Test
     fun optionalAccessTokenIsSentAsBearerHeader() = runBlocking {
         var seen: HttpRequest? = null
         val body = """{"status":"success","data":{"resolved_url":"https://open.spotify.com/track/1","via":"search"}}"""
@@ -533,5 +551,85 @@ class MochyNativeResolverTest {
         } catch (e: ResolveException) {
             assertEquals(ResolveException.Kind.INVALID_RESPONSE, e.kind)
         }
+    }
+}
+
+private fun direct(platform: StreamingPlatform, resolver: String, exact: Boolean = false, reported: Boolean = false) =
+    ResolvedLink(platform, "https://example.com/${platform.id}/$resolver", "Title", "Artist", exact, null, resolver, reported)
+
+private class HintResolver(override val name: String) : LinkResolver {
+    var seen: SourceHint? = null
+    override suspend fun resolve(sourceUrl: String, target: StreamingPlatform): ResolvedLink = error("hint overload expected")
+    override suspend fun resolve(sourceUrl: String, target: StreamingPlatform, hint: SourceHint?): ResolvedLink {
+        seen = hint
+        return direct(target, name, exact = true)
+    }
+}
+
+class ReportedTierTest {
+    @Test
+    fun reportedDirectLinkBeatsSearchPageEvenWhenApproximateResultsAreOff() = runBlocking {
+        val native = FakeResolver("native", { link(it, "native", exact = false) })
+        val kurl = FakeResolver("kurl", { direct(it, "kurl", reported = true) })
+        val result = ResolverSession(listOf(native, kurl), SOURCE).resolve(StreamingPlatform.SPOTIFY)
+        assertEquals("kurl", result.resolver)
+        assertTrue(result.reported)
+        assertFalse(result.exact)
+    }
+
+    @Test
+    fun exactResultStillBeatsReported() = runBlocking {
+        val reported = FakeResolver("first", { direct(it, "first", reported = true) })
+        val exact = FakeResolver("second", { direct(it, "second", exact = true) })
+        assertEquals("second", ResolverSession(listOf(reported, exact), SOURCE).resolve(StreamingPlatform.TIDAL).resolver)
+    }
+
+    @Test
+    fun searchPageIsStillRefusedWhenNothingDirectWasFound() = runBlocking {
+        val native = FakeResolver("native", { link(it, "native", exact = false) })
+        val kurl = FakeResolver("kurl", { direct(it, "kurl") })
+        try {
+            ResolverSession(listOf(native, kurl), SOURCE).resolve(StreamingPlatform.DEEZER)
+            fail("a search page must not be returned while approximate results are off")
+        } catch (e: ResolveFailure) {
+            assertTrue(e.attempts.isNotEmpty())
+        }
+    }
+
+    @Test
+    fun sessionHandsTheHintToEveryResolver() = runBlocking {
+        val hint = SourceHint("Song", listOf("A", "B"), 201_000L)
+        val resolver = HintResolver("native")
+        ResolverSession(listOf(resolver), SOURCE, hint = hint).resolve(StreamingPlatform.APPLE_MUSIC)
+        assertEquals(hint, resolver.seen)
+    }
+}
+
+class KurlReportedTest {
+    private fun transport(body: String) = HttpTransport { HttpResponse(200, body) }
+    private val hint = SourceHint("Blinding Lights", listOf("The Weeknd"), 200_000L)
+
+    private fun body(title: String, artist: String, via: String) =
+        """{"status":"success","data":{"title":"$title","artist":"$artist","resolved_url":"https://open.spotify.com/track/1","via":"$via"}}"""
+
+    private suspend fun resolve(body: String, hint: SourceHint?) =
+        KurlResolver("Kurl", "https://my.workers.dev", transport(body)).resolve(SOURCE, StreamingPlatform.SPOTIFY, hint)
+
+    @Test
+    fun isrcAnswerThatMatchesTheSongIsReportedNotExact() = runBlocking {
+        val result = resolve(body("Blinding Lights", "The Weeknd", "isrc"), hint)
+        assertTrue(result.reported)
+        assertFalse(result.exact)
+    }
+
+    @Test
+    fun answerForAnotherSongIsNotReported() = runBlocking {
+        assertFalse(resolve(body("Starboy", "The Weeknd", "isrc"), hint).reported)
+        assertFalse(resolve(body("Blinding Lights", "Someone Else", "isrc"), hint).reported)
+    }
+
+    @Test
+    fun searchPageIsNeverReported() = runBlocking {
+        assertFalse(resolve(body("Blinding Lights", "The Weeknd", "search"), hint).reported)
     }
 }

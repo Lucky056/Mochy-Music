@@ -46,9 +46,11 @@ import com.mochyy.mochymusic.constants.ShowStreamingProviderSelectionKey
 import com.mochyy.mochymusic.constants.StreamingProviderVisibilityKey
 import com.mochyy.mochymusic.utils.rememberPreference
 import com.mochyy.mochymusic.linkresolver.LinkResolverService
+import com.mochyy.mochymusic.linkresolver.ResolveAttempt
 import com.mochyy.mochymusic.linkresolver.ResolveException
 import com.mochyy.mochymusic.linkresolver.ResolveFailure
 import com.mochyy.mochymusic.linkresolver.ResolvedLink
+import com.mochyy.mochymusic.linkresolver.SourceHint
 import com.mochyy.mochymusic.linkresolver.StreamingPlatform
 import com.mochyy.mochymusic.ui.component.PopupSheetHandle
 import com.mochyy.mochymusic.ui.component.PopupSheetState
@@ -128,7 +130,11 @@ internal fun PopupSheetState.showStreamingProviderPage(session: SongShareSession
 
 @Composable
 private fun StreamingProviderContent(session: SongShareSession, sourceUrl: String, context: Context) {
-    val resolver = remember(sourceUrl) { LinkResolverService.session(context, sourceUrl) }
+    // what the player already knows beats re-reading the song from a link that may carry no artist or duration
+    val hint = remember(session) {
+        SourceHint(session.song.title, session.song.artists.map { it.name }, session.durationMs.takeIf { it > 0L })
+    }
+    val resolver = remember(sourceUrl, hint) { LinkResolverService.session(context, sourceUrl, hint) }
     val (showProviderSelection) = rememberPreference(ShowStreamingProviderSelectionKey, true)
     val (lastProvider, setLastProvider) = rememberPreference(LastStreamingProviderKey, StreamingPlatform.SPOTIFY.id)
     val (spotifyVisible) = rememberPreference(StreamingProviderVisibilityKey(StreamingPlatform.SPOTIFY.id), true)
@@ -191,6 +197,13 @@ private fun StreamingProviderContent(session: SongShareSession, sourceUrl: Strin
         } catch (e: ResolveFailure) {
             LinkResolverService.logFailure(context, e)
             Lookup.Failed(failureMessage(context, e, target))
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // a resolver bug must show "not found", never take the app down from the share sheet
+            val failure = ResolveFailure(listOf(ResolveAttempt("Mochy", ResolveException.Kind.INVALID_RESPONSE, e.message ?: e.javaClass.simpleName)))
+            LinkResolverService.logFailure(context, failure)
+            Lookup.Failed(failureMessage(context, failure, target))
         }
     }
 
@@ -214,8 +227,11 @@ private fun StreamingProviderContent(session: SongShareSession, sourceUrl: Strin
                 link.title?.let { Text(it, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold) }
                 link.artist?.let { Text(it, color = Color.White.copy(alpha = 0.7f), fontSize = 14.sp) }
                 Text(
-                    if (link.exact) stringResource(R.string.streaming_share_found_by, link.resolver)
-                    else stringResource(R.string.streaming_share_approximate, target.label),
+                    when {
+                        link.exact -> stringResource(R.string.streaming_share_found_by, link.resolver)
+                        link.reported -> stringResource(R.string.streaming_share_reported, link.resolver)
+                        else -> stringResource(R.string.streaming_share_approximate, target.label)
+                    },
                     color = Color.White.copy(alpha = 0.6f),
                     fontSize = 12.sp,
                     modifier = Modifier.padding(bottom = 8.dp),
