@@ -2,22 +2,24 @@
 
 package com.mochyy.mochymusic.linkresolver
 
-/** Streaming services a track can be resolved to. [id] is the name Kurl uses for the platform. */
+/** Streaming services a track can be resolved to. [id] is the API identifier used by compatible external resolvers. */
 enum class StreamingPlatform(val id: String, val label: String) {
     SPOTIFY("spotify", "Spotify"),
     APPLE_MUSIC("appleMusic", "Apple Music"),
     YOUTUBE_MUSIC("youtubeMusic", "YouTube Music"),
+    YOUTUBE("youtube", "YouTube"),
     SOUNDCLOUD("soundcloud", "SoundCloud"),
     BEATPORT("beatport", "Beatport"),
     BANDCAMP("bandcamp", "Bandcamp"),
     AMAZON_MUSIC("amazonMusic", "Amazon Music"),
     TIDAL("tidal", "Tidal"),
     DEEZER("deezer", "Deezer"),
+    PANDORA("pandora", "Pandora"),
 }
 
 /**
  * One destination link. [exact] is false when the resolver could only hand back a search page on the
- * platform (Kurl's `via=search`), so the session keeps looking and only falls back to it as a last resort.
+ * platform search page (native or external), so the session keeps looking and only returns it as a last resort.
  */
 data class ResolvedLink(
     val platform: StreamingPlatform,

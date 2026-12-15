@@ -295,7 +295,7 @@ private fun recommendationItems(): List<SettingsItem> {
 // the "Share to streaming apps" row and the resolvers behind it; the resolvers row only shows while the feature is on
 @Composable
 private fun streamingShareItems(): List<SettingsItem> {
-    val (enabled, setEnabled) = rememberPreference(ShareToStreamingAppsKey, defaultValue = false)
+    val (enabled, setEnabled) = rememberPreference(ShareToStreamingAppsKey, defaultValue = true)
     val (stored, setStored) = rememberPreference(LinkResolversKey, defaultValue = "")
     val overlay = LocalZoomOutOverlayState.current
     val resolvers = remember(stored) { ResolverConfigs.decode(stored) }

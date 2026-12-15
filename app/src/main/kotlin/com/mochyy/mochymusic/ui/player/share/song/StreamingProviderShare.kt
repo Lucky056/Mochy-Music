@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -39,6 +41,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mochyy.mochymusic.R
+import com.mochyy.mochymusic.constants.LastStreamingProviderKey
+import com.mochyy.mochymusic.constants.ShowStreamingProviderSelectionKey
+import com.mochyy.mochymusic.constants.StreamingProviderVisibilityKey
+import com.mochyy.mochymusic.utils.rememberPreference
 import com.mochyy.mochymusic.linkresolver.LinkResolverService
 import com.mochyy.mochymusic.linkresolver.ResolveException
 import com.mochyy.mochymusic.linkresolver.ResolveFailure
@@ -50,6 +56,21 @@ import com.mochyy.mochymusic.ui.component.RemoteFocus
 import com.mochyy.mochymusic.ui.component.TopToaster
 import com.mochyy.mochymusic.ui.player.menu.MenuRowSurface
 import com.mochyy.mochymusic.ui.player.share.ShareTitle
+
+// Keep this list explicit so the destination order remains stable and search-only services stay visible.
+private val resolverProviderPlatforms = listOf(
+    StreamingPlatform.SPOTIFY,
+    StreamingPlatform.APPLE_MUSIC,
+    StreamingPlatform.DEEZER,
+    StreamingPlatform.TIDAL,
+    StreamingPlatform.SOUNDCLOUD,
+    StreamingPlatform.YOUTUBE_MUSIC,
+    StreamingPlatform.YOUTUBE,
+    StreamingPlatform.PANDORA,
+    StreamingPlatform.AMAZON_MUSIC,
+    StreamingPlatform.BEATPORT,
+    StreamingPlatform.BANDCAMP,
+)
 
 private sealed interface Lookup {
     data object Loading : Lookup
@@ -108,15 +129,56 @@ internal fun PopupSheetState.showStreamingProviderPage(session: SongShareSession
 @Composable
 private fun StreamingProviderContent(session: SongShareSession, sourceUrl: String, context: Context) {
     val resolver = remember(sourceUrl) { LinkResolverService.session(context, sourceUrl) }
-    var selected by remember { mutableStateOf<StreamingPlatform?>(null) }
+    val (showProviderSelection) = rememberPreference(ShowStreamingProviderSelectionKey, true)
+    val (lastProvider, setLastProvider) = rememberPreference(LastStreamingProviderKey, StreamingPlatform.SPOTIFY.id)
+    val (spotifyVisible) = rememberPreference(StreamingProviderVisibilityKey(StreamingPlatform.SPOTIFY.id), true)
+    val (appleVisible) = rememberPreference(StreamingProviderVisibilityKey(StreamingPlatform.APPLE_MUSIC.id), true)
+    val (deezerVisible) = rememberPreference(StreamingProviderVisibilityKey(StreamingPlatform.DEEZER.id), true)
+    val (tidalVisible) = rememberPreference(StreamingProviderVisibilityKey(StreamingPlatform.TIDAL.id), true)
+    val (soundCloudVisible) = rememberPreference(StreamingProviderVisibilityKey(StreamingPlatform.SOUNDCLOUD.id), true)
+    val (youtubeMusicVisible) = rememberPreference(StreamingProviderVisibilityKey(StreamingPlatform.YOUTUBE_MUSIC.id), true)
+    val (youtubeVisible) = rememberPreference(StreamingProviderVisibilityKey(StreamingPlatform.YOUTUBE.id), true)
+    val (pandoraVisible) = rememberPreference(StreamingProviderVisibilityKey(StreamingPlatform.PANDORA.id), true)
+    val (amazonVisible) = rememberPreference(StreamingProviderVisibilityKey(StreamingPlatform.AMAZON_MUSIC.id), true)
+    val (beatportVisible) = rememberPreference(StreamingProviderVisibilityKey(StreamingPlatform.BEATPORT.id), true)
+    val (bandcampVisible) = rememberPreference(StreamingProviderVisibilityKey(StreamingPlatform.BANDCAMP.id), true)
+    val visibleProviders = buildSet {
+        if (spotifyVisible) add(StreamingPlatform.SPOTIFY)
+        if (appleVisible) add(StreamingPlatform.APPLE_MUSIC)
+        if (deezerVisible) add(StreamingPlatform.DEEZER)
+        if (tidalVisible) add(StreamingPlatform.TIDAL)
+        if (soundCloudVisible) add(StreamingPlatform.SOUNDCLOUD)
+        if (youtubeMusicVisible) add(StreamingPlatform.YOUTUBE_MUSIC)
+        if (youtubeVisible) add(StreamingPlatform.YOUTUBE)
+        if (pandoraVisible) add(StreamingPlatform.PANDORA)
+        if (amazonVisible) add(StreamingPlatform.AMAZON_MUSIC)
+        if (beatportVisible) add(StreamingPlatform.BEATPORT)
+        if (bandcampVisible) add(StreamingPlatform.BANDCAMP)
+    }
+    val visiblePlatforms = resolverProviderPlatforms.filter { it in visibleProviders }
+    val defaultProvider = visiblePlatforms.firstOrNull { it.id == lastProvider } ?: visiblePlatforms.firstOrNull()
+    var selected by remember(sourceUrl, showProviderSelection, lastProvider, visibleProviders) {
+        mutableStateOf(if (showProviderSelection) null else defaultProvider)
+    }
     var attempt by remember { mutableIntStateOf(0) }
     var lookup by remember { mutableStateOf<Lookup>(Lookup.Loading) }
 
     val target = selected
     if (target == null) {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 12.dp, bottom = 20.dp)) {
-            StreamingPlatform.entries.forEach { platform ->
-                PillRow(platform.label) { selected = platform }
+        Column(
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 520.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(top = 12.dp, bottom = 20.dp),
+        ) {
+            if (visiblePlatforms.isEmpty()) {
+                Text("All providers are hidden. Turn one on in Link resolver settings.", color = Color.White.copy(alpha = 0.75f), fontSize = 13.sp)
+            } else {
+                visiblePlatforms.forEach { platform ->
+                    PillRow(platform.label) { selected = platform; setLastProvider(platform.id) }
+                }
             }
         }
         return
@@ -127,7 +189,7 @@ private fun StreamingProviderContent(session: SongShareSession, sourceUrl: Strin
         lookup = try {
             Lookup.Found(resolver.resolve(target))
         } catch (e: ResolveFailure) {
-            LinkResolverService.logFailure(e)
+            LinkResolverService.logFailure(context, e)
             Lookup.Failed(failureMessage(context, e, target))
         }
     }
@@ -169,8 +231,16 @@ private fun StreamingProviderContent(session: SongShareSession, sourceUrl: Strin
                 PillRow(stringResource(R.string.streaming_share_share)) { shareLink(context, link.url) }
             }
         }
-        PillRow(stringResource(R.string.streaming_share_another)) { selected = null }
+        if (showProviderSelection) {
+            PillRow(stringResource(R.string.streaming_share_another)) { selected = null }
+        }
     }
+}
+
+@Composable
+private fun VisibleStreamingProvider(platform: StreamingPlatform, onClick: () -> Unit) {
+    val (visible) = rememberPreference(StreamingProviderVisibilityKey(platform.id), true)
+    if (visible) PillRow(platform.label, onClick)
 }
 
 // the same grey pill the other share and sort sheets use

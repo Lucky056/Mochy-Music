@@ -149,21 +149,21 @@ class PlayerConnection(
         if (context.isTelevision()) null
         else dagger.hilt.android.EntryPointAccessors.fromApplication(context.applicationContext, RemoteControlEntryPoint::class.java).remoteControl()
     }
-    // wait to build remote control until a device is paired or the host wakes up
-    private val steerTarget: StateFlow<RemoteTarget?> = when {
-        context.isTelevision() -> MutableStateFlow(null)
-        PhoneLinkHost.hasPairedDevices(context) || PhoneLinkHost.instantiated.value -> remote?.target ?: MutableStateFlow(null)
-        else -> PhoneLinkHost.instantiated
-            .flatMapLatest { active -> if (active) remote?.target ?: flowOf(null) else flowOf(null) }
-            .stateIn(scope, SharingStarted.Lazily, null)
-    }
-    private val steerNow: StateFlow<RemoteNow?> = when {
-        context.isTelevision() -> MutableStateFlow(null)
-        PhoneLinkHost.hasPairedDevices(context) || PhoneLinkHost.instantiated.value -> remote?.now ?: MutableStateFlow(null)
-        else -> PhoneLinkHost.instantiated
-            .flatMapLatest { active -> if (active) remote?.now ?: flowOf(null) else flowOf(null) }
-            .stateIn(scope, SharingStarted.Lazily, null)
-    }
+    // Only initialize remote control when a paired device exists.
+    // Host initialization alone must not trigger Hilt singleton construction.
+    private val steerTarget: StateFlow<RemoteTarget?> =
+        if (context.isTelevision() || !PhoneLinkHost.hasPairedDevices(context)) {
+            MutableStateFlow(null)
+        } else {
+            remote?.target ?: MutableStateFlow(null)
+        }
+
+    private val steerNow: StateFlow<RemoteNow?> =
+        if (context.isTelevision() || !PhoneLinkHost.hasPairedDevices(context)) {
+            MutableStateFlow(null)
+        } else {
+            remote?.now ?: MutableStateFlow(null)
+        }
 
     // the song the steered device plays, null while nothing is steered or it plays nothing
     val steeredSongId: kotlinx.coroutines.flow.Flow<String?> =

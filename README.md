@@ -242,6 +242,28 @@ Forks are welcome, that's what open source is for! Just two asks:
 
 ---
 
+## Streaming link resolver
+
+**Share to streaming apps** finds the same recording on another music service from a song's share menu.
+
+- **Built-in resolver:** Mochy Native runs on-device and is always first.
+- **Native catalog providers:** Spotify, Apple Music, Deezer, TIDAL, SoundCloud, YouTube Music, YouTube (YouTube Data API), and Pandora.
+- **Search-only destinations:** Beatport, Bandcamp, and Amazon Music.
+- **Provider visibility:** Show or hide each destination—including search-only Amazon Music, Beatport, and Bandcamp—in the share menu. Hiding a provider does not disable its resolver adapter.
+- **Matching defaults:** Strict recording verification, ISRC-first matching, and version detection are on. Approximate results are off.
+- **Optional credentials:** Missing credentials never hide a provider. They can limit direct catalog matching; Deezer does not need a user key, and Pandora uses an undocumented public catalog endpoint.
+- **Optional Kurl fallback:** Add your own trusted Kurl-compatible HTTPS endpoint. Mochy Native runs first; Kurl is contacted sequentially only after Native finishes without a verified direct match or times out.
+- **Kurl verification:** Mochy does not trust Kurl's `via` field alone. It independently checks source and destination metadata and requires matching ISRCs before calling a Kurl result verified.
+- **Privacy:** Native requests go to the relevant provider. A configured Kurl endpoint receives the source track URL and destination platform only when fallback is attempted.
+
+### Documentation
+
+- [Beginner setup guide](docs/stream-resolver-setup-guide.md) — enable sharing, configure optional provider connections, add a personal Kurl endpoint, understand result labels, and troubleshoot common problems.
+- [Technical resolver reference](docs/notes/link-resolvers.md) — architecture, provider adapters, matching rules, Kurl API contract, storage, diagnostics, and tests.
+- [Resolver credits and references](CREDITS.md) — upstream projects and research references; acknowledgements do not imply endorsement or integration.
+
+---
+
 ## These incredible project helped mochy a lot! check them out too :3
 
 - **ViviMusic** by [vivizzz007Z](https://github.com/vivizzz007Z) )[Their repo](https://github.com/vivizzz007/vivi-music)) -- For the base app. This app is a fork from this project.
@@ -254,7 +276,7 @@ Forks are welcome, that's what open source is for! Just two asks:
 - **Auto Eq** ([Web](https://autoeq.app)) -- The equalizer database
 - **lrc.red** ([Web](https://lrc.red)) -- Word-timed lyrics for millions of songs, free for everyone
 - **InnertubeX** by [nyxiereal](https://github.com/nyxiereal) [Their repo](https://github.com/metrolistGroup/innertubex) For The Youtube stream extration lib
-- **Kurl** by [John Shields](https://github.com/johnshields) [Their repo](https://github.com/johnshields/kurl) The default music link resolver for "Share to streaming apps", and it can be self-hosted (see [docs/notes/link-resolvers.md](docs/notes/link-resolvers.md))
+- **Kurl** by [John Shields](https://github.com/johnshields) [Their repo](https://github.com/johnshields/kurl) -- Optional, self-hosted-compatible fallback for "Share to streaming apps" (see [docs/notes/link-resolvers.md](docs/notes/link-resolvers.md)).
 - **Redomi** by [acszo](https://github.com/acszo) [Their repo](https://github.com/acszo/Redomi) Inspiration for finding a song across streaming services
 
 ---

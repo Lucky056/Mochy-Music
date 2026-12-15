@@ -12,12 +12,14 @@ import kotlinx.serialization.json.put
 
 /**
  * Talks to a Kurl API (https://github.com/johnshields/kurl, MIT): `POST {base}/api/kurl` with
- * `{url, target_platform}`. Works with the public instance or a self-hosted Cloudflare Worker.
+ * `{url, target_platform}`. It is used only with an endpoint explicitly configured by the user.
  */
 class KurlResolver(
     override val name: String,
     endpoint: String,
     private val http: HttpTransport,
+    private val verifyExternalMatch: suspend (String, String, String?, String?, String?) -> Boolean = { _, _, _, _, _ -> false },
+    private val accessToken: String? = null,
 ) : LinkResolver {
     private val kurlUrl = kurlUrl(endpoint)
 
@@ -31,7 +33,10 @@ class KurlResolver(
                 method = "POST",
                 url = kurlUrl,
                 body = body,
-                headers = mapOf("Accept" to "application/json"),
+                headers = buildMap {
+                    put("Accept", "application/json")
+                    accessToken?.takeIf { it.isNotBlank() }?.let { put("Authorization", "Bearer $it") }
+                },
             ),
         )
         val json = parseObject(response.body)
@@ -48,23 +53,31 @@ class KurlResolver(
         val data = runCatching { json["data"]?.jsonObject }.getOrNull()
             ?: throw ResolveException(ResolveException.Kind.INVALID_RESPONSE, "Kurl returned no track data")
         val url = data.str("resolved_url")
-        if (url == null || !isSafeLink(url)) {
-            throw ResolveException(ResolveException.Kind.INVALID_RESPONSE, "Kurl returned an unusable link")
+        if (url == null || !isSafeLink(url) || !isTargetPlatformLink(url, target)) {
+            throw ResolveException(ResolveException.Kind.INVALID_RESPONSE, "Kurl returned a link that does not belong to the selected destination service")
         }
         val via = data.str("via")
+        val title = data.str("title")
+        val artist = data.str("artist")
+        val verified = try {
+            verifyExternalMatch(sourceUrl, url, title, artist, via)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            false
+        }
         return ResolvedLink(
             platform = target,
             url = url,
-            title = data.str("title"),
-            artist = data.str("artist"),
-            exact = via != "search",
+            title = title,
+            artist = artist,
+            exact = verified,
             via = via,
             resolver = name,
         )
     }
 
     companion object {
-        const val PUBLIC_ENDPOINT = "https://kurl-api.fromlost.com"
         private const val PATH = "/api/kurl"
 
         /** Turns what a user pastes (a base URL or the full /api/kurl URL) into the request URL, or null if unusable. */
@@ -78,6 +91,23 @@ class KurlResolver(
 
         private fun kurlUrl(endpoint: String): String =
             (normalizeEndpoint(endpoint) ?: throw IllegalArgumentException("Invalid Kurl endpoint")) + PATH
+
+        private fun isTargetPlatformLink(url: String, target: StreamingPlatform): Boolean {
+            val host = runCatching { java.net.URI(url).host?.lowercase() }.getOrNull() ?: return false
+            return when (target) {
+                StreamingPlatform.SPOTIFY -> host == "open.spotify.com" || host.endsWith(".spotify.com")
+                StreamingPlatform.APPLE_MUSIC -> host == "music.apple.com" || host.endsWith(".music.apple.com")
+                StreamingPlatform.YOUTUBE_MUSIC -> host == "music.youtube.com"
+                StreamingPlatform.YOUTUBE -> (host == "youtube.com" || host == "www.youtube.com" || host == "youtu.be" || host.endsWith(".youtube.com")) && host != "music.youtube.com"
+                StreamingPlatform.SOUNDCLOUD -> host == "soundcloud.com" || host.endsWith(".soundcloud.com")
+                StreamingPlatform.BEATPORT -> host == "beatport.com" || host.endsWith(".beatport.com")
+                StreamingPlatform.BANDCAMP -> host == "bandcamp.com" || host.endsWith(".bandcamp.com")
+                StreamingPlatform.AMAZON_MUSIC -> host == "music.amazon.com" || host.endsWith(".music.amazon.com")
+                StreamingPlatform.TIDAL -> host == "tidal.com" || host.endsWith(".tidal.com")
+                StreamingPlatform.DEEZER -> host == "deezer.com" || host.endsWith(".deezer.com")
+                StreamingPlatform.PANDORA -> host == "pandora.com" || host.endsWith(".pandora.com")
+            }
+        }
     }
 }
 

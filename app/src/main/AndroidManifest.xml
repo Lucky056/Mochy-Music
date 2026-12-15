@@ -241,6 +241,12 @@
                 <data android:mimeType="application/ogg" />
             </intent-filter>
 
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="mochy-native" android:host="oauth" />
+            </intent-filter>
         </activity>
 
         <!-- the launcher icons: exactly one is enabled at a time (utils/AppIcons.kt), the default until another is picked -->

@@ -18,52 +18,72 @@ class ResolveFailure(val attempts: List<ResolveAttempt>) : Exception(
 
 /**
  * Resolves one source track through the user's resolvers in order, and the first good answer wins.
- * It remembers what it learned, and a resolver that failed for a reason that isn't about one platform
- * (timeout, network, server error) is skipped for the rest of the session, so a dead server doesn't
- * make every later tap wait for it again.
+ * It remembers what it learned per destination. A failed provider attempt is skipped for that
+ * destination during this session, without disabling Native's other provider adapters.
  */
 class ResolverSession(
     private val resolvers: List<LinkResolver>,
     private val sourceUrl: String,
     private val timeoutMs: Long = DEFAULT_TIMEOUT_MS,
+    private val fallbackDelayMs: Long = DEFAULT_FALLBACK_DELAY_MS,
+    private val allowApproximateResults: Boolean = false,
 ) {
     private val lock = Mutex()
     private val found = mutableMapOf<StreamingPlatform, ResolvedLink>()
-    private val down = mutableSetOf<Int>()
+    private val down = mutableSetOf<Pair<Int, StreamingPlatform>>()
     private val missing = mutableSetOf<Pair<Int, StreamingPlatform>>()
 
     suspend fun resolve(target: StreamingPlatform): ResolvedLink = lock.withLock {
-        found[target]?.takeIf { it.exact }?.let { return@withLock it }
+        found[target]?.let { cached ->
+            if (cached.exact || allowApproximateResults) return@withLock cached
+        }
         val failures = mutableListOf<ResolveAttempt>()
         var approximate = found[target]
+        if (resolvers.isEmpty()) throw ResolveFailure(failures)
+
+        // Strictly sequential: Mochy Native owns the first attempt. A configured fallback timeout
+        // bounds that attempt; Kurl is not contacted while Native is still running.
         for (index in resolvers.indices) {
-            val link = attempt(index, target, failures) ?: continue
+            val attemptTimeout = if (index == 0 && fallbackDelayMs > 0L) {
+                fallbackDelayMs
+            } else {
+                timeoutMs
+            }
+            val link = attempt(index, target, failures, attemptTimeout) ?: continue
             if (link.exact) {
                 found[target] = link
                 return@withLock link
             }
+            // Keep a search URL only as the final last resort. It never blocks a later exact result.
             approximate = approximate ?: link
         }
-        approximate?.also { found[target] = it } ?: throw ResolveFailure(failures)
+        if (allowApproximateResults && approximate != null) {
+            approximate.also { found[target] = it }
+        } else {
+            val reported = if (approximate != null && !allowApproximateResults) {
+                failures + ResolveAttempt("Matching", ResolveException.Kind.NOT_FOUND, "No verified direct match was found; approximate results are disabled")
+            } else failures
+            throw ResolveFailure(reported)
+        }
     }
 
     // null means this resolver had nothing for the target, and the reason is added to failures
-    private suspend fun attempt(index: Int, target: StreamingPlatform, failures: MutableList<ResolveAttempt>): ResolvedLink? {
+    private suspend fun attempt(index: Int, target: StreamingPlatform, failures: MutableList<ResolveAttempt>, attemptTimeoutMs: Long): ResolvedLink? {
         val resolver = resolvers[index]
-        if (index in down || (index to target) in missing) return null
+        if ((index to target) in down || (index to target) in missing) return null
         try {
-            return withTimeout(timeoutMs) { resolver.resolve(sourceUrl, target) }
+            return withTimeout(attemptTimeoutMs.coerceAtLeast(1L)) { resolver.resolve(sourceUrl, target) }
         } catch (e: TimeoutCancellationException) {
-            down += index
+            down += index to target
             failures += ResolveAttempt(resolver.name, ResolveException.Kind.TIMEOUT, "timed out")
         } catch (e: CancellationException) {
             throw e
         } catch (e: ResolveException) {
-            if (e.kind == ResolveException.Kind.NOT_FOUND) missing += index to target else down += index
+            if (e.kind == ResolveException.Kind.NOT_FOUND) missing += index to target else down += index to target
             failures += ResolveAttempt(resolver.name, e.kind, e.message ?: e.kind.name)
         } catch (e: Exception) {
             // an unexpected payload shape: record it and stop calling this resolver
-            down += index
+            down += index to target
             failures += ResolveAttempt(resolver.name, ResolveException.Kind.INVALID_RESPONSE, e.message ?: e.javaClass.simpleName)
         }
         return null
@@ -71,5 +91,6 @@ class ResolverSession(
 
     companion object {
         const val DEFAULT_TIMEOUT_MS = 10_000L
+        const val DEFAULT_FALLBACK_DELAY_MS = 0L
     }
 }

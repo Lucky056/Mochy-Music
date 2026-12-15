@@ -1762,6 +1762,16 @@ class MainActivity : ComponentActivity() {
         val uri = intent.data ?: intent.extras?.getString(Intent.EXTRA_TEXT)?.toUri() ?: return
         intent.data = null
         intent.removeExtra(Intent.EXTRA_TEXT)
+        if (uri.scheme == "mochy-native" && uri.host == "oauth") {
+            lifecycle.coroutineScope.launch(Dispatchers.IO) {
+                runCatching {
+                    com.mochyy.mochymusic.linkresolver.NativeProviderOAuth.handleCallback(this@MainActivity, uri)
+                }.onFailure { error ->
+                    withContext(Dispatchers.Main) { reportException(error) }
+                }
+            }
+            return
+        }
         val coroutineScope = lifecycle.coroutineScope
 
         fun safeRouteId(raw: String?): String? =

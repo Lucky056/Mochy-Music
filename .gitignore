@@ -104,3 +104,9 @@ output-metadata.json
 vcs.xml
 lint/
 /graphify-out/
+
+# Keep the maintained link-resolver guide versioned even though other docs are ignored.
+!docs/notes/
+!docs/notes/link-resolvers.md
+
+!docs/stream-resolver-setup-guide.md

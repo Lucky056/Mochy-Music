@@ -79,7 +79,7 @@ internal fun PopupSheetState.showKindPage(session: SongShareSession): PopupSheet
         val context = LocalContext.current
         val scope = rememberCoroutineScope()
         var preferredProvider by remember { mutableStateOf<String?>(null) }
-        val (streamingShareEnabled) = rememberPreference(ShareToStreamingAppsKey, defaultValue = false)
+        val (streamingShareEnabled) = rememberPreference(ShareToStreamingAppsKey, defaultValue = true)
         LaunchedEffect(session.song.id) {
             preferredProvider = ServiceLinkResolver.preferredSourceLabel(context)
         }

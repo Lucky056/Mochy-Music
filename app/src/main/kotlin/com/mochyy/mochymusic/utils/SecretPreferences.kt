@@ -20,6 +20,28 @@ import com.mochyy.mochymusic.constants.MonochromePlaybackApiTokenKey
 import com.mochyy.mochymusic.constants.MonochromeTurnstileJwtKey
 import com.mochyy.mochymusic.constants.OpenRouterApiKey
 import com.mochyy.mochymusic.constants.ProxyPasswordKey
+import com.mochyy.mochymusic.constants.NativeSpotifyClientIdKey
+import com.mochyy.mochymusic.constants.NativeSpotifyAccessTokenKey
+import com.mochyy.mochymusic.constants.NativeSpotifyRefreshTokenKey
+import com.mochyy.mochymusic.constants.NativeSpotifyOAuthStateKey
+import com.mochyy.mochymusic.constants.NativeSpotifyOAuthVerifierKey
+import com.mochyy.mochymusic.constants.NativeSpotifyTokenExpiryKey
+import com.mochyy.mochymusic.constants.NativeTidalClientIdKey
+import com.mochyy.mochymusic.constants.NativeTidalAccessTokenKey
+import com.mochyy.mochymusic.constants.NativeTidalRefreshTokenKey
+import com.mochyy.mochymusic.constants.NativeTidalOAuthStateKey
+import com.mochyy.mochymusic.constants.NativeTidalOAuthVerifierKey
+import com.mochyy.mochymusic.constants.NativeTidalTokenExpiryKey
+import com.mochyy.mochymusic.constants.NativeSoundCloudClientIdKey
+import com.mochyy.mochymusic.constants.NativeSoundCloudAccessTokenKey
+import com.mochyy.mochymusic.constants.NativeSoundCloudRefreshTokenKey
+import com.mochyy.mochymusic.constants.NativeSoundCloudOAuthStateKey
+import com.mochyy.mochymusic.constants.NativeSoundCloudOAuthVerifierKey
+import com.mochyy.mochymusic.constants.NativeSoundCloudTokenExpiryKey
+import com.mochyy.mochymusic.constants.NativeSoundCloudClientSecretKey
+import com.mochyy.mochymusic.constants.NativeAppleMusicDeveloperTokenKey
+import com.mochyy.mochymusic.constants.NativeYouTubeApiKey
+import com.mochyy.mochymusic.constants.NativeKurlAccessTokenKey
 import com.mochyy.mochymusic.constants.TurnstileBypassTokenKey
 import com.mochyy.mochymusic.constants.VisitorDataKey
 import kotlinx.coroutines.flow.Flow
@@ -96,6 +118,13 @@ class SecretPreferences(private val raw: DataStore<Preferences>) : DataStore<Pre
             MonochromeTurnstileJwtKey,
             TurnstileBypassTokenKey,
             ProxyPasswordKey,
+            NativeSpotifyClientIdKey, NativeSpotifyAccessTokenKey, NativeSpotifyRefreshTokenKey,
+            NativeSpotifyOAuthStateKey, NativeSpotifyOAuthVerifierKey, NativeSpotifyTokenExpiryKey,
+            NativeTidalClientIdKey, NativeTidalAccessTokenKey, NativeTidalRefreshTokenKey,
+            NativeTidalOAuthStateKey, NativeTidalOAuthVerifierKey, NativeTidalTokenExpiryKey,
+            NativeSoundCloudClientIdKey, NativeSoundCloudAccessTokenKey, NativeSoundCloudRefreshTokenKey,
+            NativeSoundCloudOAuthStateKey, NativeSoundCloudOAuthVerifierKey, NativeSoundCloudTokenExpiryKey,
+            NativeSoundCloudClientSecretKey, NativeAppleMusicDeveloperTokenKey, NativeYouTubeApiKey, NativeKurlAccessTokenKey,
         )
 
         private fun registerGuard(plain: Preferences) {
