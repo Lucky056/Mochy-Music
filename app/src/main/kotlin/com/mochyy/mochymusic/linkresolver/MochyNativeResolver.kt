@@ -6,7 +6,6 @@ import android.content.Context
 import com.mochyy.mochymusic.backend.CatalogBackend
 import com.mochyy.mochymusic.module.catalog.SearchFilter
 import com.mochyy.mochymusic.module.catalog.SongItem
-import com.mochyy.mochymusic.constants.NativeAppleMusicDeveloperTokenKey
 import com.mochyy.mochymusic.constants.NativeYouTubeApiKey
 import com.mochyy.mochymusic.constants.ResolverDiagnosticsKey
 import com.mochyy.mochymusic.constants.StrictRecordingVerificationKey
@@ -72,7 +71,7 @@ class MochyNativeResolver(
             StreamingPlatform.APPLE_MUSIC -> searchApple(source)
             StreamingPlatform.DEEZER -> searchDeezer(source)
             StreamingPlatform.TIDAL -> searchTidal(source)
-            StreamingPlatform.SOUNDCLOUD -> searchSoundCloud(source)
+            StreamingPlatform.SOUNDCLOUD -> null
             StreamingPlatform.YOUTUBE_MUSIC -> searchYouTubeMusic(source)
             StreamingPlatform.YOUTUBE -> searchYouTube(source)
             StreamingPlatform.PANDORA -> searchPandora(source)
@@ -237,19 +236,6 @@ class MochyNativeResolver(
             }
         }
 
-        if ((host == "soundcloud.com" || host.endsWith(".soundcloud.com"))) {
-            val token = soundCloudToken()
-            if (token != null) {
-                val resolved = getJson("https://api.soundcloud.com/resolve?url=${encode(sourceUrl)}", mapOf("Authorization" to "OAuth $token"))
-                if (resolved != null) return TrackMetadata(
-                    title = resolved.string("title") ?: return null,
-                    artist = resolved.objectAt("user")?.string("username") ?: return null,
-                    durationMs = resolved.long("duration"),
-                    isrc = resolved.objectAt("publisher_metadata")?.string("isrc")?.normalizeIsrc(),
-                )
-            }
-        }
-
         if ((host == "youtube.com" || host.endsWith(".youtube.com") || host == "youtu.be")) {
             val videoId = queryValue(uri.rawQuery, "v") ?: path.trim('/').takeIf { host == "youtu.be" }
             val apiKey = credentials.youtubeApiKey?.takeIf { it.isNotBlank() }
@@ -306,15 +292,7 @@ class MochyNativeResolver(
     }
 
     private suspend fun searchApple(source: TrackMetadata): ResolvedLink? {
-        // Public iTunes Search/Lookup works without an Apple developer token.
-        val publicResults = if (source.isrc != null) {
-            getJson("https://itunes.apple.com/lookup?isrc=${encode(source.isrc)}&entity=song&country=us")
-                ?.array("results").orEmpty()
-        } else {
-            getJson("https://itunes.apple.com/search?term=${encode("${source.title} ${source.queryArtist}")}&entity=song&limit=25&country=us")
-                ?.array("results").orEmpty()
-        }
-        val publicBest = publicResults.mapNotNull { item ->
+        fun bestVerified(items: List<JsonElement>): Candidate? = items.mapNotNull { item ->
             if (item.string("wrapperType") != "track") return@mapNotNull null
             val url = item.string("trackViewUrl")?.takeIf(::isSafeLink) ?: return@mapNotNull null
             val title = item.string("trackName") ?: return@mapNotNull null
@@ -324,33 +302,23 @@ class MochyNativeResolver(
             if (!isVerifiedRecordingMatch(source, title, artist, duration, candidateIsrc)) return@mapNotNull null
             Candidate(url, title, artist, score(source, title, artist, duration), source.isrc != null && candidateIsrc == source.isrc)
         }.maxByOrNull { it.score }
-        if (publicBest != null) {
-            return ResolvedLink(StreamingPlatform.APPLE_MUSIC, publicBest.url, publicBest.title, publicBest.artist, true,
-                if (publicBest.isrcMatched) "isrc" else "mochy_native_catalog", name)
-        }
 
-        // Optional official Apple Music API fallback. Credentials enhance access, not basic use.
-        val token = appleDeveloperToken() ?: return null
-        val headers = mapOf("Authorization" to "Bearer $token")
-        val byIsrc = source.isrc?.let { isrc ->
-            getJson("https://api.music.apple.com/v1/catalog/us/songs?filter%5Bisrc%5D=$isrc", headers)
-                ?.array("data").orEmpty().firstOrNull { it.objectAt("attributes")?.string("isrc")?.normalizeIsrc() == isrc }
+        val isrcBest = source.isrc?.let { isrc ->
+            val results = getJson("https://itunes.apple.com/lookup?isrc=${encode(isrc)}&entity=song&country=us")
+                ?.array("results").orEmpty()
+            bestVerified(results)
         }
-        val candidates = byIsrc?.let(::listOf) ?: getJson(
-            "https://api.music.apple.com/v1/catalog/us/search?types=songs&limit=25&term=${encode("${source.title} ${source.queryArtist}")}", headers,
-        )?.objectAt("results")?.objectAt("songs")?.array("data").orEmpty()
-        val best = candidates.mapNotNull { item ->
-            val attrs = item.objectAt("attributes") ?: return@mapNotNull null
-            val id = item.string("id") ?: return@mapNotNull null
-            val url = attrs.string("url")?.takeIf(::isSafeLink) ?: "https://music.apple.com/us/song/$id"
-            val title = attrs.string("name") ?: return@mapNotNull null
-            val artist = attrs.string("artistName") ?: return@mapNotNull null
-            val duration = attrs.long("durationInMillis")
-            val candidateIsrc = attrs.string("isrc")?.normalizeIsrc()
-            if (!isVerifiedRecordingMatch(source, title, artist, duration, candidateIsrc)) return@mapNotNull null
-            Candidate(url, title, artist, score(source, title, artist, duration), source.isrc != null && candidateIsrc == source.isrc)
-        }.maxByOrNull { it.score } ?: return null
-        return ResolvedLink(StreamingPlatform.APPLE_MUSIC, best.url, best.title, best.artist, true, if (best.isrcMatched) "isrc" else "mochy_native_catalog", name)
+        val best = isrcBest ?: run {
+            val results = getJson(
+                "https://itunes.apple.com/search?term=${encode("${source.title} ${source.queryArtist}")}&entity=song&limit=25&country=us"
+            )?.array("results").orEmpty()
+            bestVerified(results)
+        } ?: return null
+
+        return ResolvedLink(
+            StreamingPlatform.APPLE_MUSIC, best.url, best.title, best.artist, true,
+            if (best.isrcMatched) "isrc" else "mochy_native_catalog", name,
+        )
     }
 
     private suspend fun searchDeezer(source: TrackMetadata): ResolvedLink? {
@@ -415,28 +383,6 @@ class MochyNativeResolver(
         return ResolvedLink(StreamingPlatform.TIDAL, "https://tidal.com/browse/track/$id", title, artist, true, "isrc", name)
     }
 
-    private suspend fun searchSoundCloud(source: TrackMetadata): ResolvedLink? {
-        val token = soundCloudToken() ?: return null
-        val queries = listOfNotNull(source.isrc, "${source.title} ${source.queryArtist}").distinct()
-        val tracks = queries.flatMap { query ->
-            getJson("https://api.soundcloud.com/tracks?q=${encode(query)}&limit=50&linked_partitioning=true", mapOf("Authorization" to "OAuth $token"))
-                ?.array("collection").orEmpty()
-        }.distinctBy { it.string("id") }
-        val candidates = tracks.mapNotNull { item ->
-            val url = item.string("permalink_url")?.takeIf(::isSafeLink) ?: return@mapNotNull null
-            val title = item.string("title") ?: return@mapNotNull null
-            val artist = item.objectAt("publisher_metadata")?.string("artist")
-                ?.takeIf { it.isNotBlank() }
-                ?: item.objectAt("user")?.string("username")
-                ?: return@mapNotNull null
-            val isrc = item.objectAt("publisher_metadata")?.string("isrc")?.normalizeIsrc()
-            val duration = item.long("duration")
-            if (!isVerifiedRecordingMatch(source, title, artist, duration, isrc)) return@mapNotNull null
-            Candidate(url, title, artist, score(source, title, artist, duration), source.isrc != null && isrc == source.isrc)
-        }
-        val best = candidates.maxByOrNull { it.score } ?: return null
-        return ResolvedLink(StreamingPlatform.SOUNDCLOUD, best.url, best.title, best.artist, true, if (best.isrcMatched) "isrc" else "mochy_native_catalog", name)
-    }
 
     /**
      * Pandora's web catalog endpoint is undocumented and may change. It is used only as a native
@@ -585,11 +531,6 @@ class MochyNativeResolver(
     private suspend fun tidalToken(): String? = credentials.tidalAccessToken?.takeIf { it.isNotBlank() }
         ?: try { context?.let { NativeProviderOAuth.accessToken(it, NativeProviderOAuth.Provider.TIDAL) } }
         catch (e: CancellationException) { throw e } catch (_: Exception) { null }
-    private suspend fun soundCloudToken(): String? = credentials.soundCloudAccessToken?.takeIf { it.isNotBlank() }
-        ?: try { context?.let { NativeProviderOAuth.accessToken(it, NativeProviderOAuth.Provider.SOUNDCLOUD) } }
-        catch (e: CancellationException) { throw e } catch (_: Exception) { null }
-    private fun appleDeveloperToken(): String? = credentials.appleMusicDeveloperToken?.takeIf { it.isNotBlank() }
-        ?: context?.dataStore?.get(NativeAppleMusicDeveloperTokenKey, "")?.takeIf { it.isNotBlank() }
     private fun String.normalizeIsrc(): String? = uppercase(Locale.ROOT)
         .filter(Char::isLetterOrDigit)
         .takeIf { it.matches(Regex("[A-Z]{2}[A-Z0-9]{3}[0-9]{7}")) }

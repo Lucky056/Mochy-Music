@@ -33,10 +33,6 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.mochyy.mochymusic.constants.NativeAppleMusicDeveloperTokenKey
-import com.mochyy.mochymusic.constants.NativeSoundCloudAccessTokenKey
-import com.mochyy.mochymusic.constants.NativeSoundCloudClientIdKey
-import com.mochyy.mochymusic.constants.NativeSoundCloudClientSecretKey
 import com.mochyy.mochymusic.constants.NativeSpotifyAccessTokenKey
 import com.mochyy.mochymusic.constants.NativeSpotifyClientIdKey
 import com.mochyy.mochymusic.constants.NativeTidalAccessTokenKey
@@ -103,10 +99,10 @@ private fun PopupSheetState.showNativeProviderCredentialSheet(provider: Streamin
 private fun ProviderConnectionRow(provider: StreamingPlatform, onClick: () -> Unit) {
     val description = when (provider) {
         StreamingPlatform.SPOTIFY -> "Optional Spotify developer app and account connection"
-        StreamingPlatform.APPLE_MUSIC -> "Optional Apple Music developer token"
+        StreamingPlatform.APPLE_MUSIC -> "Public catalog lookup; no setup required"
         StreamingPlatform.DEEZER -> "Available without a user API key"
         StreamingPlatform.TIDAL -> "Optional TIDAL developer app and account connection"
-        StreamingPlatform.SOUNDCLOUD -> "Optional SoundCloud developer app and account connection"
+        StreamingPlatform.SOUNDCLOUD -> "Search link or configured Kurl fallback"
         StreamingPlatform.YOUTUBE_MUSIC -> "Optional YouTube Data API key; Mochy's catalog is tried first"
         StreamingPlatform.YOUTUBE -> "Optional YouTube Data API key for verified video matches"
         StreamingPlatform.PANDORA -> "No key; uses an undocumented public catalog adapter"
@@ -114,6 +110,7 @@ private fun ProviderConnectionRow(provider: StreamingPlatform, onClick: () -> Un
     }
     val actionLabel = when (provider) {
         StreamingPlatform.DEEZER -> "Available"
+        StreamingPlatform.APPLE_MUSIC, StreamingPlatform.SOUNDCLOUD -> "No setup"
         StreamingPlatform.PANDORA -> "Details"
         StreamingPlatform.AMAZON_MUSIC, StreamingPlatform.BEATPORT, StreamingPlatform.BANDCAMP -> "Search only"
         else -> "Configure"
@@ -138,10 +135,6 @@ private fun NativeProviderCredentialsContent(provider: StreamingPlatform) {
     var spotifyToken by rememberPreference(NativeSpotifyAccessTokenKey, "")
     var tidalClientId by rememberPreference(NativeTidalClientIdKey, "")
     var tidalToken by rememberPreference(NativeTidalAccessTokenKey, "")
-    var soundCloudClientId by rememberPreference(NativeSoundCloudClientIdKey, "")
-    var soundCloudToken by rememberPreference(NativeSoundCloudAccessTokenKey, "")
-    var soundCloudSecret by rememberPreference(NativeSoundCloudClientSecretKey, "")
-    var appleDeveloperToken by rememberPreference(NativeAppleMusicDeveloperTokenKey, "")
     var youtubeApiKey by rememberPreference(NativeYouTubeApiKey, "")
     val scope = rememberCoroutineScope()
     var authMessage by remember { mutableStateOf("") }
@@ -157,11 +150,6 @@ private fun NativeProviderCredentialsContent(provider: StreamingPlatform) {
             fontSize = 13.sp,
         )
         when (provider) {
-            StreamingPlatform.APPLE_MUSIC -> CredentialTextField(
-                "Apple Music developer token", appleDeveloperToken, { appleDeveloperToken = it },
-                "Paste a signed Apple Music developer token",
-                "https://developer.apple.com/documentation/applemusicapi/generating-developer-tokens",
-            )
             StreamingPlatform.YOUTUBE_MUSIC, StreamingPlatform.YOUTUBE -> CredentialTextField(
                 "YouTube Data API key", youtubeApiKey, { youtubeApiKey = it },
                 "Google Cloud API key", "https://developers.google.com/youtube/v3/getting-started",
@@ -184,24 +172,6 @@ private fun NativeProviderCredentialsContent(provider: StreamingPlatform) {
                 onConnect = { scope.launch { runCatching { NativeProviderOAuth.start(context, NativeProviderOAuth.Provider.TIDAL) }.onFailure { authMessage = it.message.orEmpty() } } },
                 onDisconnect = { scope.launch { NativeProviderOAuth.disconnect(context, NativeProviderOAuth.Provider.TIDAL); tidalToken = "" } },
             )
-            StreamingPlatform.SOUNDCLOUD -> Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                ProviderCredentialGroup(
-                    name = "SoundCloud",
-                    description = "Register redirect URI mochy-native://oauth/soundcloud. Your app must have approved API access.",
-                    clientId = soundCloudClientId, onClientId = { soundCloudClientId = it },
-                    token = soundCloudToken, onToken = { soundCloudToken = it }, tokenLabel = "OAuth access token",
-                    openDocs = { openProviderDocs(context, "https://developers.soundcloud.com/") },
-                    onConnect = { scope.launch { runCatching { NativeProviderOAuth.start(context, NativeProviderOAuth.Provider.SOUNDCLOUD) }.onFailure { authMessage = it.message.orEmpty() } } },
-                    onDisconnect = { scope.launch { NativeProviderOAuth.disconnect(context, NativeProviderOAuth.Provider.SOUNDCLOUD); soundCloudToken = "" } },
-                )
-                OutlinedTextField(
-                    value = soundCloudSecret, onValueChange = { soundCloudSecret = it },
-                    modifier = Modifier.fillMaxWidth(), singleLine = true,
-                    label = { Text("Your SoundCloud app Client Secret") },
-                    visualTransformation = PasswordVisualTransformation(),
-                )
-                Text("This is your own developer secret, stored encrypted on this device. Do not enter a shared or third-party secret.", color = Color.White.copy(alpha = 0.58f), fontSize = 12.sp)
-            }
             StreamingPlatform.DEEZER -> Text(
                 "Deezer's current Native catalog adapter uses public catalog endpoints and does not need a user API key. Nothing needs to be entered here.",
                 color = Color.White.copy(alpha = 0.7f), fontSize = 13.sp,
