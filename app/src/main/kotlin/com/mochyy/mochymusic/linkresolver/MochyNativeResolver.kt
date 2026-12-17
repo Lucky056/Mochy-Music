@@ -546,6 +546,39 @@ class MochyNativeResolver(
         return ResolvedLink(target, best.url, best.title, best.artist, true, "metadata_verified", name)
     }
 
+    private suspend fun getJson(
+        url: String,
+        headers: Map<String, String> = emptyMap()
+    ): JsonObject? {
+        val response = http.call(
+            HttpRequest(
+                method = "GET",
+                url = url,
+                headers = mapOf(
+                    "Accept" to "application/json",
+                    "User-Agent" to "MochyMusic/1.0 (native link resolver)"
+                ) + headers,
+            ),
+        )
+
+        if (response.code !in 200..299) {
+            if (context?.dataStore?.get(ResolverDiagnosticsKey, false) == true) {
+                val where = runCatching {
+                    URI(url).let { it.host + it.path }
+                }.getOrDefault("?")
+
+                Timber.tag("LinkResolver").w(
+                    "Native lookup got HTTP %d from %s",
+                    response.code,
+                    where
+                )
+            }
+            return null
+        }
+
+        return parseObject(response.body)
+    }
+
     private suspend fun spotifyToken(): String? = credentials.spotifyAccessToken?.takeIf { it.isNotBlank() }
         ?: try { context?.let { NativeProviderOAuth.accessToken(it, NativeProviderOAuth.Provider.SPOTIFY) } }
         catch (e: CancellationException) { throw e } catch (_: Exception) { null }
