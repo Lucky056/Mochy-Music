@@ -19,6 +19,9 @@ import java.net.URLDecoder
 import java.net.URLEncoder
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -80,9 +83,14 @@ class MochyNativeResolver(
         }
         if (exact != null) return exact
 
+        val fallbackUrl = if (target == StreamingPlatform.SPOTIFY) {
+            spotifySearchFallbackUrl(source)
+        } else {
+            searchUrl(target, source.title, source.artist)
+        }
         return ResolvedLink(
             platform = target,
-            url = searchUrl(target, source.title, source.artist),
+            url = fallbackUrl,
             title = source.title,
             artist = source.artist,
             exact = false,
@@ -346,7 +354,8 @@ class MochyNativeResolver(
     }
 
     private suspend fun searchSpotify(source: TrackMetadata): ResolvedLink? {
-        val token = spotifyToken() ?: return null
+        val token = spotifyToken()
+        if (token == null) return searchSpotifyMusicBrainz(source)
         val queries = listOfNotNull(source.isrc?.let { "isrc:$it" }, "${source.title} ${source.queryArtist}").distinct()
         val items = queries.flatMap { query ->
             getJson("https://api.spotify.com/v1/search?q=${encode(query)}&type=track&limit=10&market=US", mapOf("Authorization" to "Bearer $token"))
@@ -361,8 +370,105 @@ class MochyNativeResolver(
             val duration = item.long("duration_ms")
             if (!isVerifiedRecordingMatch(source, title, artist, duration, isrc)) return@mapNotNull null
             Candidate(url, title, artist, score(source, title, artist, duration), source.isrc != null && isrc == source.isrc)
-        }.maxByOrNull { it.score } ?: return null
+        }.maxByOrNull { it.score }
+
+        if (best == null) return searchSpotifyMusicBrainz(source)
         return ResolvedLink(StreamingPlatform.SPOTIFY, best.url, best.title, best.artist, true, if (best.isrcMatched) "isrc" else "mochy_native_catalog", name)
+    }
+
+    /**
+     * MusicBrainz is a fallback only: Spotify's authenticated catalog remains the primary
+     * resolver. A MusicBrainz relationship is accepted only after its recording metadata
+     * agrees with the source track.
+     */
+    private suspend fun searchSpotifyMusicBrainz(source: TrackMetadata): ResolvedLink? {
+        val isrc = source.isrc
+        if (isrc != null) {
+            val match = findSpotifyRelationship(musicBrainzRecordings("isrc:$isrc"), source)
+            if (match != null) return match
+        }
+
+        val title = source.title.replace("\"", "\\\"")
+        val artist = source.queryArtist.replace("\"", "\\\"")
+        val query = "recording:\"$title\" AND artist:\"$artist\""
+        return findSpotifyRelationship(musicBrainzRecordings(query), source)
+    }
+
+    private suspend fun musicBrainzRecordings(query: String): List<JsonElement> {
+        val json = musicBrainzGetJson(
+            "https://musicbrainz.org/ws/2/recording?query=${encode(query)}&fmt=json&limit=10"
+        ) ?: return emptyList()
+        return json.array("recordings").orEmpty()
+    }
+
+    private suspend fun findSpotifyRelationship(
+        recordings: List<JsonElement>,
+        source: TrackMetadata,
+    ): ResolvedLink? {
+        for (recording in recordings.take(10)) {
+            val id = recording.string("id") ?: continue
+            val details = musicBrainzGetJson(
+                "https://musicbrainz.org/ws/2/recording/${encodePath(id)}?inc=url-rels&fmt=json"
+            ) ?: continue
+
+            val title = details.string("title") ?: continue
+            val artist = recordingArtistCredit(details) ?: continue
+            val duration = details.long("length")
+            if (!isMusicBrainzMetadataMatch(source, title, artist, duration)) continue
+
+            val spotifyUrl = details.array("relations").orEmpty().firstNotNullOfOrNull { relation ->
+                val resource = relation.objectAt("url")?.string("resource")
+                    ?: return@firstNotNullOfOrNull null
+                resource.takeIf(::isSpotifyTrackUrl)
+            } ?: continue
+
+            return ResolvedLink(
+                platform = StreamingPlatform.SPOTIFY,
+                url = spotifyUrl,
+                title = title,
+                artist = artist,
+                exact = true,
+                via = "musicbrainz_relationship",
+                resolver = name,
+            )
+        }
+        return null
+    }
+
+    private fun recordingArtistCredit(recording: JsonElement): String? {
+        val credits = recording.jsonObject.array("artist-credit").orEmpty()
+        val artists = credits.mapNotNull { credit ->
+            credit.objectAt("artist")?.string("name") ?: credit.string("name")
+        }
+        return artists.joinToString(", ").takeIf { it.isNotBlank() }
+    }
+
+    private fun isMusicBrainzMetadataMatch(
+        source: TrackMetadata,
+        title: String,
+        artist: String,
+        durationMs: Long?,
+    ): Boolean {
+        if (hasVersionConflict(source.title, title)) return false
+        if (!sameTitle(source.title, title)) return false
+        if (!TrackMatching.artistsMatchStrict(source.artist, artist)) return false
+        val sourceDuration = source.durationMs ?: return false
+        val recordingDuration = durationMs ?: return false
+        return kotlin.math.abs(sourceDuration - recordingDuration) <= 8_000L
+    }
+
+    private fun isSpotifyTrackUrl(value: String): Boolean = runCatching {
+        val uri = URI(value)
+        uri.scheme.equals("https", ignoreCase = true) &&
+            uri.host.equals("open.spotify.com", ignoreCase = true) &&
+            uri.path.orEmpty().matches(Regex("/track/[A-Za-z0-9]+/?"))
+    }.getOrDefault(false)
+
+    private fun spotifySearchFallbackUrl(source: TrackMetadata): String {
+        val query = source.isrc?.let { "isrc:$it" }
+            ?: listOf(source.title, source.queryArtist)
+                .filter { it.isNotBlank() }.joinToString(" ")
+        return "https://open.spotify.com/search/${encodePath(query)}"
     }
 
     private suspend fun searchTidal(source: TrackMetadata): ResolvedLink? {
@@ -490,6 +596,20 @@ class MochyNativeResolver(
             Candidate("https://$host/watch?v=$id", title, artist, score(source, title, artist, durationMs), false)
         }.maxByOrNull { it.score } ?: return null
         return ResolvedLink(target, best.url, best.title, best.artist, true, "metadata_verified", name)
+    }
+
+    private suspend fun musicBrainzGetJson(url: String): JsonObject? {
+        companionMusicBrainzMutex.withLock {
+            val now = System.nanoTime()
+            val waitNanos = companionMusicBrainzNextRequestNanos - now
+            if (waitNanos > 0L) {
+                val waitMillis = (waitNanos + 999_999L) / 1_000_000L
+                delay(waitMillis)
+            }
+            companionMusicBrainzNextRequestNanos =
+                System.nanoTime() + MUSICBRAINZ_REQUEST_INTERVAL_NANOS
+        }
+        return getJson(url)
     }
 
     private suspend fun getJson(
@@ -681,6 +801,11 @@ class MochyNativeResolver(
     private fun JsonObject.array(key: String): JsonArray? = runCatching { this[key]?.jsonArray }.getOrNull()
 
     companion object {
+        // MusicBrainz asks clients to keep requests at or below one per second.
+        private const val MUSICBRAINZ_REQUEST_INTERVAL_NANOS = 1_100_000_000L
+        private val companionMusicBrainzMutex = Mutex()
+        private var companionMusicBrainzNextRequestNanos = 0L
+
         // catalogs round durations to whole seconds, so two honest listings can differ by a couple of seconds
         private const val DURATION_TOLERANCE_MS = 3_000L
     }
