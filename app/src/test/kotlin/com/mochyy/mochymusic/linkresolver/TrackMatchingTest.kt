@@ -52,6 +52,15 @@ class TrackMatchingTest {
     }
 
     @Test
+    fun balancedTitleSimilarityIsBoundedAndDoesNotAcceptSubstrings() {
+        assertTrue(TrackMatching.titlesSimilar("Blinding Lights", "Blinding Light"))
+        assertTrue(TrackMatching.titlesSimilar("Beyonce Halo", "Beyonce Helo"))
+        assertFalse(TrackMatching.titlesSimilar("Blinding Lights", "Lights"))
+        assertFalse(TrackMatching.titlesSimilar("Blinding Lights", "Starboy"))
+        assertFalse(TrackMatching.titlesSimilar("", "Starboy"))
+    }
+
+    @Test
     fun titleSanityCheckRejectsAnotherSong() {
         assertTrue(TrackMatching.titlesCompatible("Song (feat. X)", "Song"))
         assertTrue(TrackMatching.titlesCompatible("Blinding Lights", "Blinding Lights - Remastered"))

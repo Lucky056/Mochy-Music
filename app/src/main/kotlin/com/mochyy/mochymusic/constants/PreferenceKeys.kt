@@ -178,7 +178,8 @@ val LastStreamingProviderKey = stringPreferencesKey("lastStreamingProvider")
 /** Provider visibility only affects the picker; it never disables the corresponding resolver adapter. */
 fun StreamingProviderVisibilityKey(providerId: String) = booleanPreferencesKey("streamingProviderVisible_$providerId")
 // Matching, caching, and diagnostics preferences for cross-platform link resolution.
-val StrictRecordingVerificationKey = booleanPreferencesKey("streamingStrictRecordingVerification")
+val StrictRecordingVerificationKey = booleanPreferencesKey("streamingStrictRecordingVerification") // legacy; used only when accuracy has not been selected
+val MatchingAccuracyKey = stringPreferencesKey("streamingMatchingAccuracy")
 val IsrcFirstMatchingKey = booleanPreferencesKey("streamingIsrcFirstMatching")
 val VersionDetectionKey = booleanPreferencesKey("streamingVersionDetection")
 val AllowApproximateResultsKey = booleanPreferencesKey("streamingAllowApproximateResults")

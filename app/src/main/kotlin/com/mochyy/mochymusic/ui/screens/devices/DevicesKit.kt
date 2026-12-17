@@ -90,7 +90,6 @@ class DevicesLink(
     val remoteOrNull: RemoteControl?
         get() = if (isActive) remote else null
 }
-}
 
 @Composable
 fun rememberDevicesLink(): DevicesLink {

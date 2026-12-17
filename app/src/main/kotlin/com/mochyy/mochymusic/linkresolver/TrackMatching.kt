@@ -9,6 +9,8 @@ import java.util.Locale
 data class SourceHint(val title: String, val artists: List<String>, val durationMs: Long?)
 
 /** Text helpers for comparing the same recording as two catalogs spell it. No Android dependencies. */
+internal enum class MatchingAccuracy { STRICT, BALANCED }
+
 internal object TrackMatching {
     private val bracketNoise = Regex(
         """\s*[\(\[]\s*(?:feat(?:uring)?\.?|ft\.?|with)(?=\s)[^\)\]]*[\)\]]|\s*[\(\[]\s*(?:\d{4}\s+)?remaster(?:ed)?[^\)\]]*[\)\]]""",
@@ -84,6 +86,30 @@ internal object TrackMatching {
         val b = artistNames(right)
         if (a.isEmpty() || b.isEmpty()) return false
         return a.first() in b || b.first() in a
+    }
+
+    /** Bounded normalized edit similarity; unlike substring matching, shared fragments do not pass. */
+    fun titlesSimilar(left: String, right: String, minimum: Double = 0.92): Boolean {
+        val a = canonicalTitle(left)
+        val b = canonicalTitle(right)
+        if (a.isEmpty() || b.isEmpty()) return false
+        if (a == b) return true
+        val longest = maxOf(a.length, b.length)
+        if (longest == 0 || kotlin.math.abs(a.length - b.length) > 2) return false
+        var previous = IntArray(b.length + 1) { it }
+        for (i in a.indices) {
+            val current = IntArray(b.length + 1)
+            current[0] = i + 1
+            for (j in b.indices) {
+                current[j + 1] = minOf(
+                    current[j] + 1,
+                    previous[j + 1] + 1,
+                    previous[j] + if (a[i] == b[j]) 0 else 1,
+                )
+            }
+            previous = current
+        }
+        return 1.0 - previous[b.length].toDouble() / longest >= minimum
     }
 
     /** A loose sanity check, used only to reject an external answer that is plainly another song. */

@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mochyy.mochymusic.constants.AllowApproximateResultsKey
 import com.mochyy.mochymusic.constants.IsrcFirstMatchingKey
+import com.mochyy.mochymusic.constants.MatchingAccuracyKey
 import com.mochyy.mochymusic.constants.LinkResolverFallbackDelaySecondsKey
 import com.mochyy.mochymusic.constants.NativeKurlAccessTokenKey
 import com.mochyy.mochymusic.constants.ResolverDiagnosticsKey
@@ -49,6 +50,7 @@ import com.mochyy.mochymusic.constants.StreamingProviderVisibilityKey
 import com.mochyy.mochymusic.constants.UseResolutionCacheKey
 import com.mochyy.mochymusic.constants.VersionDetectionKey
 import com.mochyy.mochymusic.linkresolver.KurlResolver
+import com.mochyy.mochymusic.linkresolver.MatchingAccuracy
 import com.mochyy.mochymusic.linkresolver.LinkResolverService
 import com.mochyy.mochymusic.linkresolver.ResolverConfig
 import com.mochyy.mochymusic.linkresolver.ResolverConfigs
@@ -62,6 +64,9 @@ import com.mochyy.mochymusic.ui.component.TextFieldDialog
 import com.mochyy.mochymusic.ui.player.menu.MenuRowSurface
 import com.mochyy.mochymusic.ui.screens.devices.SheetTitle
 import com.mochyy.mochymusic.utils.rememberPreference
+import com.mochyy.mochymusic.utils.rememberEnumPreference
+import com.mochyy.mochymusic.utils.dataStore
+import com.mochyy.mochymusic.utils.get
 import kotlinx.coroutines.launch
 
 private const val KURL_REPO = "https://github.com/johnshields/kurl"
@@ -104,6 +109,11 @@ fun PopupSheetState.showLinkResolversSheet(initial: List<ResolverConfig>, onChan
         val tests = remember { mutableStateMapOf<String, TestState>() }
         val (nativeTimeout, setNativeTimeout) = rememberPreference(LinkResolverFallbackDelaySecondsKey, 8)
         val (kurlAccessToken, setKurlAccessToken) = rememberPreference(NativeKurlAccessTokenKey, "")
+        val legacyStrict = context.dataStore.get(StrictRecordingVerificationKey, true)
+        val (matchingAccuracy, setMatchingAccuracy) = rememberEnumPreference(
+            MatchingAccuracyKey,
+            defaultValue = if (legacyStrict) MatchingAccuracy.STRICT else MatchingAccuracy.BALANCED,
+        )
 
         Column(
             modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 16.dp),
@@ -127,7 +137,29 @@ fun PopupSheetState.showLinkResolversSheet(initial: List<ResolverConfig>, onChan
             resolverProviders.forEach { ProviderVisibilityRow(it) }
 
             SettingsSectionTitle("Matching preferences")
-            ResolverPreferenceRow("Strict recording verification", StrictRecordingVerificationKey, true)
+            Text("Matching accuracy", color = Color.White.copy(alpha = 0.9f), fontSize = 14.sp)
+            Row(
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color.White.copy(alpha = 0.06f)).padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                listOf(MatchingAccuracy.STRICT, MatchingAccuracy.BALANCED).forEach { option ->
+                    Box(
+                        modifier = Modifier.weight(1f)
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(if (matchingAccuracy == option) Color.White.copy(alpha = 0.16f) else Color.Transparent)
+                            .clickable { setMatchingAccuracy(option) }
+                            .padding(vertical = 11.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            if (option == MatchingAccuracy.STRICT) "Strict Accuracy" else "Balanced Matching",
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = if (matchingAccuracy == option) FontWeight.SemiBold else FontWeight.Normal,
+                        )
+                    }
+                }
+            }
             ResolverPreferenceRow("ISRC-first matching", IsrcFirstMatchingKey, true)
             ResolverPreferenceRow("Version detection", VersionDetectionKey, true)
             ResolverPreferenceRow("Allow approximate results", AllowApproximateResultsKey, false)

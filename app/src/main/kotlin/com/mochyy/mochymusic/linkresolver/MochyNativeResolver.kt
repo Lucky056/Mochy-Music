@@ -10,6 +10,7 @@ import com.mochyy.mochymusic.constants.NativeAppleMusicDeveloperTokenKey
 import com.mochyy.mochymusic.constants.NativeYouTubeApiKey
 import com.mochyy.mochymusic.constants.ResolverDiagnosticsKey
 import com.mochyy.mochymusic.constants.StrictRecordingVerificationKey
+import com.mochyy.mochymusic.constants.MatchingAccuracyKey
 import com.mochyy.mochymusic.constants.IsrcFirstMatchingKey
 import com.mochyy.mochymusic.constants.VersionDetectionKey
 import com.mochyy.mochymusic.utils.dataStore
@@ -45,7 +46,9 @@ class MochyNativeResolver(
     private val context: Context? = null,
     private val credentials: NativeResolverCredentials = NativeResolverCredentials(),
 ) : LinkResolver {
-    private val strictRecordingVerification = context?.dataStore?.get(StrictRecordingVerificationKey, true) ?: true
+    private val matchingAccuracy = context?.let { store ->
+        store.dataStore.get(MatchingAccuracyKey) ?: if (store.dataStore.get(StrictRecordingVerificationKey, true)) "STRICT" else "BALANCED"
+    }?.let { runCatching { MatchingAccuracy.valueOf(it) }.getOrDefault(MatchingAccuracy.STRICT) } ?: MatchingAccuracy.STRICT
     private val isrcFirstMatching = context?.dataStore?.get(IsrcFirstMatchingKey, true) ?: true
     private val versionDetection = context?.dataStore?.get(VersionDetectionKey, true) ?: true
     override val name: String = "Mochy Native"
@@ -322,8 +325,8 @@ class MochyNativeResolver(
             val candidateIsrc = attrs.string("isrc")?.normalizeIsrc()
             if (!isVerifiedRecordingMatch(source, title, artist, duration, candidateIsrc)) return@mapNotNull null
             Candidate(url, title, artist, score(source, title, artist, duration), source.isrc != null && candidateIsrc == source.isrc)
-        }.maxByOrNull { it.score }?.takeIf { it.score >= EXACT_MATCH_THRESHOLD } ?: return null
-        return ResolvedLink(StreamingPlatform.APPLE_MUSIC, best.url, best.title, best.artist, strictRecordingVerification || best.isrcMatched, if (best.isrcMatched) "isrc" else "mochy_native_catalog", name)
+        }.maxByOrNull { it.score } ?: return null
+        return ResolvedLink(StreamingPlatform.APPLE_MUSIC, best.url, best.title, best.artist, true, if (best.isrcMatched) "isrc" else "mochy_native_catalog", name)
     }
 
     private suspend fun searchDeezer(source: TrackMetadata): ResolvedLink? {
@@ -338,7 +341,7 @@ class MochyNativeResolver(
                 val duration = candidate.long("duration")?.times(1_000L)
                 if (!isVerifiedRecordingMatch(source, title, artist, duration, candidateIsrc)) return@mapNotNull null
                 candidate to score(source, title, artist, duration)
-            }.maxByOrNull { it.second }?.takeIf { it.second >= EXACT_MATCH_THRESHOLD }?.first
+            }.maxByOrNull { it.second }?.first
             ?: return null
         val url = item.string("link")?.takeIf(::isSafeLink) ?: return null
         val title = item.string("title") ?: return null
@@ -346,7 +349,7 @@ class MochyNativeResolver(
         val itemIsrc = item.string("isrc")?.normalizeIsrc()
         val durationMs = item.long("duration")?.times(1_000L)
         if (!isVerifiedRecordingMatch(source, title, artist, durationMs, itemIsrc)) return null
-        val exact = strictRecordingVerification || (isrc != null && itemIsrc == isrc)
+        val exact = true
         return ResolvedLink(StreamingPlatform.DEEZER, url, title, artist, exact, if (itemIsrc != null) "isrc" else "mochy_native_catalog", name)
     }
 
@@ -366,8 +369,8 @@ class MochyNativeResolver(
             val duration = item.long("duration_ms")
             if (!isVerifiedRecordingMatch(source, title, artist, duration, isrc)) return@mapNotNull null
             Candidate(url, title, artist, score(source, title, artist, duration), source.isrc != null && isrc == source.isrc)
-        }.maxByOrNull { it.score }?.takeIf { it.score >= EXACT_MATCH_THRESHOLD } ?: return null
-        return ResolvedLink(StreamingPlatform.SPOTIFY, best.url, best.title, best.artist, strictRecordingVerification || best.isrcMatched, if (best.isrcMatched) "isrc" else "mochy_native_catalog", name)
+        }.maxByOrNull { it.score } ?: return null
+        return ResolvedLink(StreamingPlatform.SPOTIFY, best.url, best.title, best.artist, true, if (best.isrcMatched) "isrc" else "mochy_native_catalog", name)
     }
 
     private suspend fun searchTidal(source: TrackMetadata): ResolvedLink? {
@@ -381,6 +384,7 @@ class MochyNativeResolver(
         val attrs = item.objectAt("attributes") ?: return null
         val id = item.string("id") ?: return null
         val title = attrs.string("title") ?: return null
+        if (hasVersionConflict(source.title, title)) return null
         val artist = json.array("included").orEmpty().filter { it.string("type") == "artists" }
             .joinToString(", ") { it.objectAt("attributes")?.string("name").orEmpty() }
         if (artist.isBlank()) return null
@@ -406,8 +410,8 @@ class MochyNativeResolver(
             if (!isVerifiedRecordingMatch(source, title, artist, duration, isrc)) return@mapNotNull null
             Candidate(url, title, artist, score(source, title, artist, duration), source.isrc != null && isrc == source.isrc)
         }
-        val best = candidates.maxByOrNull { it.score }?.takeIf { it.score >= EXACT_MATCH_THRESHOLD } ?: return null
-        return ResolvedLink(StreamingPlatform.SOUNDCLOUD, best.url, best.title, best.artist, strictRecordingVerification || best.isrcMatched, if (best.isrcMatched) "isrc" else "mochy_native_catalog", name)
+        val best = candidates.maxByOrNull { it.score } ?: return null
+        return ResolvedLink(StreamingPlatform.SOUNDCLOUD, best.url, best.title, best.artist, true, if (best.isrcMatched) "isrc" else "mochy_native_catalog", name)
     }
 
     /**
@@ -454,11 +458,11 @@ class MochyNativeResolver(
                 .takeIf(::isPandoraLink) ?: return@mapNotNull null
             val isrc = (item.string("isrc") ?: item.objectAt("publisherMetadata")?.string("isrc"))?.normalizeIsrc()
             val duration = item.long("durationMs") ?: item.long("duration")?.let { if (it < 10_000L) it * 1_000L else it }
-            if (!isVerifiedPandoraMatch(source, title, artist, isrc)) return@mapNotNull null
+            if (!isVerifiedPandoraMatch(source, title, artist, duration, isrc)) return@mapNotNull null
             Candidate(url, title, artist, score(source, title, artist, duration), source.isrc != null && isrc == source.isrc)
         }
         val best = candidates.maxByOrNull { it.score } ?: return null
-        return ResolvedLink(StreamingPlatform.PANDORA, best.url, best.title, best.artist, strictRecordingVerification || best.isrcMatched, if (best.isrcMatched) "isrc" else "title_artist_verified", name)
+        return ResolvedLink(StreamingPlatform.PANDORA, best.url, best.title, best.artist, true, if (best.isrcMatched) "isrc" else "title_artist_verified", name)
     }
 
     private suspend fun searchYouTubeMusic(source: TrackMetadata): ResolvedLink? {
@@ -478,7 +482,7 @@ class MochyNativeResolver(
                 "https://music.youtube.com/watch?v=${best.first}",
                 best.second,
                 best.third,
-                strictRecordingVerification,
+                true,
                 "metadata_verified",
                 name,
             )
@@ -507,7 +511,7 @@ class MochyNativeResolver(
             if (!isVerifiedMetadataMatch(source, title, artist, durationMs)) return@mapNotNull null
             Candidate("https://music.youtube.com/watch?v=$id", title, artist, score(source, title, artist, durationMs), false)
         }.maxByOrNull { it.score } ?: return null
-        return ResolvedLink(StreamingPlatform.YOUTUBE_MUSIC, best.url, best.title, best.artist, strictRecordingVerification, "metadata_verified", name)
+        return ResolvedLink(StreamingPlatform.YOUTUBE_MUSIC, best.url, best.title, best.artist, true, "metadata_verified", name)
     }
 
     /** YouTube is a separate destination from YouTube Music; it uses the same verified video catalog
@@ -537,7 +541,7 @@ class MochyNativeResolver(
             if (!isVerifiedMetadataMatch(source, title, artist, durationMs)) return@mapNotNull null
             Candidate("https://www.youtube.com/watch?v=$id", title, artist, score(source, title, artist, durationMs))
         }.maxByOrNull { it.score } ?: return null
-        return ResolvedLink(StreamingPlatform.YOUTUBE, best.url, best.title, best.artist, strictRecordingVerification, "metadata_verified", name)
+        return ResolvedLink(StreamingPlatform.YOUTUBE, best.url, best.title, best.artist, true, "metadata_verified", name)
     }
 
     private suspend fun getJson(url: String, headers: Map<String, String> = emptyMap()): JsonObject? {
@@ -581,44 +585,40 @@ class MochyNativeResolver(
         candidateDurationMs: Long?,
         candidateIsrc: String?,
     ): Boolean {
+        if (hasVersionConflict(source.title, candidateTitle)) return false
         if (source.isrc != null && candidateIsrc != null) {
             if (candidateIsrc != source.isrc) return false
-            // the same ISRC is the same recording, so a title suffix such as "Remastered" is not another version
-            if (isrcFirstMatching) return true
-            if (hasVersionConflict(source.title, candidateTitle)) return false
+            // ISRC is strong recording evidence, but never overrides an explicit version conflict.
+            return true
         }
-        if (!strictRecordingVerification) return score(source, candidateTitle, candidateArtist, candidateDurationMs) >= EXACT_MATCH_THRESHOLD
         return isVerifiedMetadataMatch(source, candidateTitle, candidateArtist, candidateDurationMs)
     }
 
-    /** Pandora's public endpoint may omit duration; ISRC is preferred, otherwise strict title/artist checks apply. */
-    private fun isVerifiedPandoraMatch(source: TrackMetadata, title: String, artist: String, candidateIsrc: String?): Boolean {
-        if (source.isrc != null && candidateIsrc != null) {
-            if (candidateIsrc != source.isrc) return false
-            if (isrcFirstMatching) return true
-            if (hasVersionConflict(source.title, title)) return false
-        }
-        if (!strictRecordingVerification) return score(source, title, artist, null) >= EXACT_MATCH_THRESHOLD
-        return sameTitle(source.title, title) && TrackMatching.artistsMatchStrict(source.artist, artist) &&
-            !hasVersionConflict(source.title, title)
-    }
+    private fun isVerifiedPandoraMatch(
+        source: TrackMetadata,
+        title: String,
+        artist: String,
+        durationMs: Long?,
+        candidateIsrc: String?,
+    ): Boolean = isVerifiedRecordingMatch(source, title, artist, durationMs, candidateIsrc)
 
-    /** Metadata-only validation used for providers that do not expose ISRC in their catalog API. */
+    /** Shared exact-match policy for providers without a usable matching ISRC. */
     private fun isVerifiedMetadataMatch(
         source: TrackMetadata,
         candidateTitle: String,
         candidateArtist: String,
         candidateDurationMs: Long?,
     ): Boolean {
-        if (!strictRecordingVerification) {
-            return score(source, candidateTitle, candidateArtist, candidateDurationMs) >= EXACT_MATCH_THRESHOLD
-        }
+        if (hasVersionConflict(source.title, candidateTitle)) return false
         val sourceDuration = source.durationMs ?: return false
         val targetDuration = candidateDurationMs ?: return false
-        return sameTitle(source.title, candidateTitle) &&
-            TrackMatching.artistsMatchStrict(source.artist, candidateArtist) &&
-            kotlin.math.abs(sourceDuration - targetDuration) <= DURATION_TOLERANCE_MS &&
-            !hasVersionConflict(source.title, candidateTitle)
+        val tolerance = if (matchingAccuracy == MatchingAccuracy.STRICT) 3_000L else 8_000L
+        if (kotlin.math.abs(sourceDuration - targetDuration) > tolerance) return false
+        return if (matchingAccuracy == MatchingAccuracy.STRICT) {
+            sameTitle(source.title, candidateTitle) && TrackMatching.artistsMatchStrict(source.artist, candidateArtist)
+        } else {
+            TrackMatching.titlesSimilar(source.title, candidateTitle) && TrackMatching.artistsMatch(source.artist, candidateArtist)
+        }
     }
 
     private fun score(source: TrackMetadata, title: String, artist: String, durationMs: Long?): Double {
@@ -641,7 +641,6 @@ class MochyNativeResolver(
     }
 
     private fun hasVersionConflict(source: String, candidate: String): Boolean {
-        if (!versionDetection) return false
         val markers = listOf(
             "live", "remix", "acoustic", "instrumental", "karaoke",
             "sped up", "slowed", "demo", "radio edit",
@@ -725,7 +724,6 @@ class MochyNativeResolver(
     private fun JsonObject.array(key: String): JsonArray? = runCatching { this[key]?.jsonArray }.getOrNull()
 
     companion object {
-        private const val EXACT_MATCH_THRESHOLD = 0.88
         // catalogs round durations to whole seconds, so two honest listings can differ by a couple of seconds
         private const val DURATION_TOLERANCE_MS = 3_000L
     }

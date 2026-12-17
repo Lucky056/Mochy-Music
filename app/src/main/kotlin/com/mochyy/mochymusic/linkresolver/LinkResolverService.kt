@@ -10,6 +10,7 @@ import com.mochyy.mochymusic.constants.LinkResolversKey
 import com.mochyy.mochymusic.constants.NativeKurlAccessTokenKey
 import com.mochyy.mochymusic.constants.ResolverDiagnosticsKey
 import com.mochyy.mochymusic.constants.StrictRecordingVerificationKey
+import com.mochyy.mochymusic.constants.MatchingAccuracyKey
 import com.mochyy.mochymusic.constants.UseResolutionCacheKey
 import com.mochyy.mochymusic.constants.VersionDetectionKey
 import com.mochyy.mochymusic.utils.dataStore
@@ -37,12 +38,13 @@ object LinkResolverService {
         val nativeTimeout = context.dataStore.get(LinkResolverFallbackDelaySecondsKey, 8).coerceIn(1, 10)
         val allowApproximate = context.dataStore.get(AllowApproximateResultsKey, false)
         val cacheEnabled = context.dataStore.get(UseResolutionCacheKey, true)
-        val strict = context.dataStore.get(StrictRecordingVerificationKey, true)
+        val accuracy = context.dataStore.get(MatchingAccuracyKey)
+            ?: if (context.dataStore.get(StrictRecordingVerificationKey, true)) "STRICT" else "BALANCED"
         val isrcFirst = context.dataStore.get(IsrcFirstMatchingKey, true)
         val versionDetection = context.dataStore.get(VersionDetectionKey, true)
         val kurlTokenHash = context.dataStore.get(NativeKurlAccessTokenKey, "").hashCode()
         val key = listOf(
-            ResolverConfigs.encode(enabled), nativeTimeout, allowApproximate, strict,
+            ResolverConfigs.encode(enabled), nativeTimeout, allowApproximate, accuracy,
             isrcFirst, versionDetection, kurlTokenHash, sourceUrl, hint,
         ).joinToString("|")
         val create = {
