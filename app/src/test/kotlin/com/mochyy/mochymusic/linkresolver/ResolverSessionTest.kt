@@ -187,9 +187,15 @@ class ResolverConfigsTest {
     }
 
     @Test
-    fun nativeAlwaysRemainsEnabledAfterDecode() {
+    fun nativeDisabledStateSurvivesEncodeAndDecode() {
         val disabled = ResolverConfigs.defaults().single().copy(enabled = false)
-        assertTrue(ResolverConfigs.decode(ResolverConfigs.encode(listOf(disabled))).single().enabled)
+        assertFalse(ResolverConfigs.decode(ResolverConfigs.encode(listOf(disabled))).single().enabled)
+    }
+
+    @Test
+    fun nativeEnabledStateSurvivesEncodeAndDecode() {
+        val enabled = ResolverConfigs.defaults().single().copy(enabled = true)
+        assertTrue(ResolverConfigs.decode(ResolverConfigs.encode(listOf(enabled))).single().enabled)
     }
 
     @Test
@@ -198,7 +204,7 @@ class ResolverConfigsTest {
         val reordered = listOf(custom, ResolverConfigs.defaults().first().copy(enabled = false))
         val decoded = ResolverConfigs.decode(ResolverConfigs.encode(reordered))
         assertEquals(listOf(ResolverConfigs.NATIVE_ID, custom.id), decoded.map { it.id })
-        assertTrue(decoded[0].enabled)
+        assertFalse(decoded[0].enabled)
     }
 
     @Test
@@ -389,9 +395,9 @@ class MochyNativeResolverTest {
     fun resolvesDeezerSourceToAppleMusicOnlyWhenMetadataMatches() = runBlocking {
         val http = transport(
             "/track/123" to """{"title":"Harder Better Faster Stronger","duration":224,"isrc":"USFIU0500001","artist":{"name":"Daft Punk"}}""",
-            "api.music.apple.com/v1/catalog/us/songs?filter" to """{"data":[{"id":"123","attributes":{"name":"Harder Better Faster Stronger","artistName":"Daft Punk","durationInMillis":224000,"isrc":"USFIU0500001","url":"https://music.apple.com/us/song/harder-better-faster-stronger/123"}}]}""",
+            "itunes.apple.com/lookup?isrc=USFIU0500001" to """{"resultCount":1,"results":[{"wrapperType":"track","trackName":"Harder Better Faster Stronger","artistName":"Daft Punk","trackTimeMillis":224000,"isrc":"USFIU0500001","trackViewUrl":"https://music.apple.com/us/album/x/123"}]}""",
         )
-        val result = MochyNativeResolver(http, credentials = NativeResolverCredentials(appleMusicDeveloperToken = "test-token"))
+        val result = MochyNativeResolver(http)
             .resolve("https://www.deezer.com/track/123", StreamingPlatform.APPLE_MUSIC)
         assertTrue(result.exact)
         assertEquals("Mochy Native", result.resolver)
@@ -484,9 +490,9 @@ class MochyNativeResolverTest {
     fun unicodeMetadataDoesNotCollapseDifferentTrackTitlesToTheSameValue() = runBlocking {
         val http = transport(
             "/track/123" to """{"title":"夜に駆ける","duration":240,"artist":{"name":"YOASOBI"}}""",
-            "api.music.apple.com/v1/catalog/us/search" to """{"results":{"songs":{"data":[{"id":"123","attributes":{"name":"群青","artistName":"YOASOBI","durationInMillis":240000,"url":"https://music.apple.com/us/song/gunjou/123"}}]}}}""",
+            "itunes.apple.com/search" to """{"resultCount":1,"results":[{"wrapperType":"track","trackName":"群青","artistName":"YOASOBI","trackTimeMillis":240000,"trackViewUrl":"https://music.apple.com/us/song/gunjou/123"}]}""",
         )
-        val result = MochyNativeResolver(http, credentials = NativeResolverCredentials(appleMusicDeveloperToken = "test-token"))
+        val result = MochyNativeResolver(http)
             .resolve("https://www.deezer.com/track/123", StreamingPlatform.APPLE_MUSIC)
         assertFalse(result.exact)
         assertEquals("search", result.via)
@@ -511,9 +517,9 @@ class MochyNativeResolverTest {
     fun doesNotMarkDifferentTrackVersionAsExact() = runBlocking {
         val http = transport(
             "/track/123" to """{"title":"Song (Live)","duration":224,"artist":{"name":"The Band"}}""",
-            "api.music.apple.com/v1/catalog/us/search" to """{"results":{"songs":{"data":[{"id":"123","attributes":{"name":"Song","artistName":"The Band","durationInMillis":224000,"url":"https://music.apple.com/us/song/song/123"}}]}}}""",
+            "itunes.apple.com/search" to """{"resultCount":1,"results":[{"wrapperType":"track","trackName":"Song","artistName":"The Band","trackTimeMillis":224000,"trackViewUrl":"https://music.apple.com/us/song/song/123"}]}""",
         )
-        val result = MochyNativeResolver(http, credentials = NativeResolverCredentials(appleMusicDeveloperToken = "test-token"))
+        val result = MochyNativeResolver(http)
             .resolve("https://www.deezer.com/track/123", StreamingPlatform.APPLE_MUSIC)
         assertFalse(result.exact)
         assertEquals("search", result.via)

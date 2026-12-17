@@ -33,17 +33,18 @@ object ResolverConfigs {
         ResolverConfig(NATIVE_ID, "Mochy Native", "", enabled = true, builtIn = true),
     )
 
-    // Keep Native first and enabled while preserving configured personal endpoints.
+    // Keep Native first while preserving its saved enabled state and personal endpoints.
     fun decode(stored: String): List<ResolverConfig> {
         val nativeDefault = defaults().first()
         if (stored.isBlank()) return defaults()
 
         val saved = runCatching { json.decodeFromString<List<ResolverConfig>>(stored) }.getOrNull()
             ?: return defaults()
-        val native = saved.firstOrNull { it.id == NATIVE_ID }?.copy(
+        val savedNative = saved.firstOrNull { it.id == NATIVE_ID }
+        val native = savedNative?.copy(
             name = nativeDefault.name,
             endpoint = "",
-            enabled = true,
+            enabled = savedNative.enabled,
             builtIn = true,
         ) ?: nativeDefault
         val custom = saved.filterNot { it.id == NATIVE_ID }

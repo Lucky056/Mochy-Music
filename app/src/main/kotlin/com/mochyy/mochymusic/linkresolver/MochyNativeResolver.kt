@@ -193,15 +193,15 @@ class MochyNativeResolver(
                 ?: Regex("/id(\\d+)").find(path)?.groupValues?.get(1)
                 ?: path.substringAfterLast('/').takeIf { it.isNotBlank() && it.all(Char::isDigit) }
                 ?: return null
-            val token = appleDeveloperToken() ?: return null
-            val lookup = getJson("https://api.music.apple.com/v1/catalog/us/songs/$id", mapOf("Authorization" to "Bearer $token")) ?: return null
-            val track = lookup.array("data")?.firstOrNull() ?: return null
-            val attributes = track.objectAt("attributes") ?: return null
+            // iTunes Lookup is public and keyless. Do not require an Apple developer token
+            // merely to read metadata from an Apple Music source URL.
+            val track = getJson("https://itunes.apple.com/lookup?id=$id&entity=song&country=us")
+                ?.array("results")?.firstOrNull { it.string("wrapperType") == "track" } ?: return null
             return TrackMetadata(
-                title = attributes.string("name") ?: return null,
-                artist = attributes.string("artistName") ?: return null,
-                durationMs = attributes.long("durationInMillis"),
-                isrc = attributes.string("isrc")?.normalizeIsrc(),
+                title = track.string("trackName") ?: return null,
+                artist = track.string("artistName") ?: return null,
+                durationMs = track.long("trackTimeMillis"),
+                isrc = track.string("isrc")?.normalizeIsrc(),
             )
         }
 
@@ -306,6 +306,30 @@ class MochyNativeResolver(
     }
 
     private suspend fun searchApple(source: TrackMetadata): ResolvedLink? {
+        // Public iTunes Search/Lookup works without an Apple developer token.
+        val publicResults = if (source.isrc != null) {
+            getJson("https://itunes.apple.com/lookup?isrc=${encode(source.isrc)}&entity=song&country=us")
+                ?.array("results").orEmpty()
+        } else {
+            getJson("https://itunes.apple.com/search?term=${encode("${source.title} ${source.queryArtist}")}&entity=song&limit=25&country=us")
+                ?.array("results").orEmpty()
+        }
+        val publicBest = publicResults.mapNotNull { item ->
+            if (item.string("wrapperType") != "track") return@mapNotNull null
+            val url = item.string("trackViewUrl")?.takeIf(::isSafeLink) ?: return@mapNotNull null
+            val title = item.string("trackName") ?: return@mapNotNull null
+            val artist = item.string("artistName") ?: return@mapNotNull null
+            val duration = item.long("trackTimeMillis")
+            val candidateIsrc = item.string("isrc")?.normalizeIsrc()
+            if (!isVerifiedRecordingMatch(source, title, artist, duration, candidateIsrc)) return@mapNotNull null
+            Candidate(url, title, artist, score(source, title, artist, duration), source.isrc != null && candidateIsrc == source.isrc)
+        }.maxByOrNull { it.score }
+        if (publicBest != null) {
+            return ResolvedLink(StreamingPlatform.APPLE_MUSIC, publicBest.url, publicBest.title, publicBest.artist, true,
+                if (publicBest.isrcMatched) "isrc" else "mochy_native_catalog", name)
+        }
+
+        // Optional official Apple Music API fallback. Credentials enhance access, not basic use.
         val token = appleDeveloperToken() ?: return null
         val headers = mapOf("Authorization" to "Bearer $token")
         val byIsrc = source.isrc?.let { isrc ->
@@ -465,58 +489,35 @@ class MochyNativeResolver(
         return ResolvedLink(StreamingPlatform.PANDORA, best.url, best.title, best.artist, true, if (best.isrcMatched) "isrc" else "title_artist_verified", name)
     }
 
-    private suspend fun searchYouTubeMusic(source: TrackMetadata): ResolvedLink? {
-        if (source.artist.isBlank()) return null
-        if (CatalogBackend.isAvailable.value) {
-            val candidates = CatalogBackend.search("${source.title} ${source.queryArtist}", SearchFilter.FILTER_SONG)
-                .getOrNull()?.items.orEmpty().filterIsInstance<SongItem>()
-            val best = candidates.distinctBy { it.id }.mapNotNull { song ->
-                if (!song.id.matches(Regex("[A-Za-z0-9_-]{11}"))) return@mapNotNull null
-                val artist = song.artists.joinToString(", ") { it.name }.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-                val durationMs = song.duration?.times(1_000L)
-                if (!isVerifiedMetadataMatch(source, song.title, artist, durationMs)) return@mapNotNull null
-                Triple(song.id, song.title, artist)
-            }.firstOrNull()
-            if (best != null) return ResolvedLink(
-                StreamingPlatform.YOUTUBE_MUSIC,
-                "https://music.youtube.com/watch?v=${best.first}",
-                best.second,
-                best.third,
-                true,
-                "metadata_verified",
-                name,
-            )
-        }
+    private suspend fun searchYouTubeMusic(source: TrackMetadata): ResolvedLink? =
+        searchCatalogYouTube(source, StreamingPlatform.YOUTUBE_MUSIC)
+            ?: searchYouTubeDataApi(source, StreamingPlatform.YOUTUBE_MUSIC)
 
-        val apiKey = credentials.youtubeApiKey?.takeIf { it.isNotBlank() }
-            ?: context?.dataStore?.get(NativeYouTubeApiKey, "")?.takeIf { it.isNotBlank() }
-            ?: return null
-        val search = getJson(
-            "https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&videoCategoryId=10&maxResults=25&q=${encode("${source.title} ${source.queryArtist}")}",
-            mapOf("X-Goog-Api-Key" to apiKey),
-        ) ?: return null
-        val ids = search.array("items").orEmpty().mapNotNull { it.objectAt("id")?.string("videoId") }
-        if (ids.isEmpty()) return null
-        val details = getJson(
-            "https://www.googleapis.com/youtube/v3/videos?part=snippet,contentDetails&id=${encode(ids.joinToString(","))}",
-            mapOf("X-Goog-Api-Key" to apiKey),
-        ) ?: return null
-        val best = details.array("items").orEmpty().mapNotNull { item ->
-            val id = item.string("id") ?: return@mapNotNull null
-            val snippet = item.objectAt("snippet") ?: return@mapNotNull null
-            val title = snippet.string("title") ?: return@mapNotNull null
-            val artist = snippet.string("channelTitle") ?: return@mapNotNull null
-            val durationMs = item.objectAt("contentDetails")?.string("duration")
-                ?.let { runCatching { java.time.Duration.parse(it).toMillis() }.getOrNull() }
-            if (!isVerifiedMetadataMatch(source, title, artist, durationMs)) return@mapNotNull null
-            Candidate("https://music.youtube.com/watch?v=$id", title, artist, score(source, title, artist, durationMs), false)
-        }.maxByOrNull { it.score } ?: return null
-        return ResolvedLink(StreamingPlatform.YOUTUBE_MUSIC, best.url, best.title, best.artist, true, "metadata_verified", name)
+    /** Regular YouTube and YouTube Music share catalog verification; only their destination URL differs. */
+    private suspend fun searchYouTube(source: TrackMetadata): ResolvedLink? =
+        searchCatalogYouTube(source, StreamingPlatform.YOUTUBE)
+            ?: searchYouTubeDataApi(source, StreamingPlatform.YOUTUBE)
+
+    private suspend fun searchCatalogYouTube(source: TrackMetadata, target: StreamingPlatform): ResolvedLink? {
+        if (source.artist.isBlank() || !CatalogBackend.isAvailable.value) return null
+        val candidates = CatalogBackend.search("${source.title} ${source.queryArtist}", SearchFilter.FILTER_SONG)
+            .getOrNull()?.items.orEmpty().filterIsInstance<SongItem>()
+        val best = candidates.distinctBy { it.id }.mapNotNull { song ->
+            if (!song.id.matches(Regex("[A-Za-z0-9_-]{11}"))) return@mapNotNull null
+            val artist = song.artists.joinToString(", ") { it.name }.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val durationMs = song.duration?.times(1_000L)
+            if (!isVerifiedMetadataMatch(source, song.title, artist, durationMs)) return@mapNotNull null
+            Triple(song.id, song.title, artist)
+        }.firstOrNull() ?: return null
+        val url = if (target == StreamingPlatform.YOUTUBE_MUSIC) {
+            "https://music.youtube.com/watch?v=${best.first}"
+        } else {
+            "https://www.youtube.com/watch?v=${best.first}"
+        }
+        return ResolvedLink(target, url, best.second, best.third, true, "metadata_verified", name)
     }
 
-    /** YouTube is a separate destination from YouTube Music; it uses the same verified video catalog
-     * search but returns a youtube.com URL rather than a music.youtube.com URL. */
-    private suspend fun searchYouTube(source: TrackMetadata): ResolvedLink? {
+    private suspend fun searchYouTubeDataApi(source: TrackMetadata, target: StreamingPlatform): ResolvedLink? {
         if (source.artist.isBlank()) return null
         val apiKey = credentials.youtubeApiKey?.takeIf { it.isNotBlank() }
             ?: context?.dataStore?.get(NativeYouTubeApiKey, "")?.takeIf { it.isNotBlank() }
@@ -539,28 +540,10 @@ class MochyNativeResolver(
             val durationMs = item.objectAt("contentDetails")?.string("duration")
                 ?.let { runCatching { java.time.Duration.parse(it).toMillis() }.getOrNull() }
             if (!isVerifiedMetadataMatch(source, title, artist, durationMs)) return@mapNotNull null
-            Candidate("https://www.youtube.com/watch?v=$id", title, artist, score(source, title, artist, durationMs))
+            val host = if (target == StreamingPlatform.YOUTUBE_MUSIC) "music.youtube.com" else "www.youtube.com"
+            Candidate("https://$host/watch?v=$id", title, artist, score(source, title, artist, durationMs), false)
         }.maxByOrNull { it.score } ?: return null
-        return ResolvedLink(StreamingPlatform.YOUTUBE, best.url, best.title, best.artist, true, "metadata_verified", name)
-    }
-
-    private suspend fun getJson(url: String, headers: Map<String, String> = emptyMap()): JsonObject? {
-        val response = http.call(
-            HttpRequest(
-                method = "GET",
-                url = url,
-                headers = mapOf("Accept" to "application/json", "User-Agent" to "MochyMusic/1.0 (native link resolver)") + headers,
-            ),
-        )
-        if (response.code !in 200..299) {
-            if (context?.dataStore?.get(ResolverDiagnosticsKey, false) == true) {
-                // host and path only: query strings can carry the track being looked up
-                val where = runCatching { URI(url).let { it.host + it.path } }.getOrDefault("?")
-                Timber.tag("LinkResolver").w("Native lookup got HTTP %d from %s", response.code, where)
-            }
-            return null
-        }
-        return parseObject(response.body)
+        return ResolvedLink(target, best.url, best.title, best.artist, true, "metadata_verified", name)
     }
 
     private suspend fun spotifyToken(): String? = credentials.spotifyAccessToken?.takeIf { it.isNotBlank() }

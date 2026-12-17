@@ -92,7 +92,7 @@ fun PopupSheetState.showLinkResolversSheet(initial: List<ResolverConfig>, onChan
     val update: (List<ResolverConfig>) -> Unit = { next ->
         val native = next.firstOrNull { it.id == ResolverConfigs.NATIVE_ID } ?: ResolverConfigs.defaults().first()
         val custom = next.filterNot { it.id == ResolverConfigs.NATIVE_ID }
-        val normalized = listOf(native.copy(enabled = true, builtIn = true, endpoint = "")) + custom
+        val normalized = listOf(native.copy(builtIn = true, endpoint = "")) + custom
         resolvers.value = normalized
         onChange(normalized)
     }
@@ -225,7 +225,7 @@ fun PopupSheetState.showLinkResolversSheet(initial: List<ResolverConfig>, onChan
                 "Native always runs first. Kurl starts only after Native has completed without a verified match or reached this timeout.",
                 color = Color.White.copy(alpha = 0.58f), fontSize = 12.sp,
             )
-            SettingsActionRow("Restore default resolver list", "Keep Mochy Native enabled and remove personal endpoints") {
+            SettingsActionRow("Restore default resolver list", "Enable Mochy Native and remove personal endpoints") {
                 update(ResolverConfigs.defaults())
             }
             SettingsActionRow("Kurl project and hosting instructions", KURL_REPO) {
@@ -318,12 +318,11 @@ private fun ResolverConfigRow(
             Text(config.name, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
             AppSwitch(
                 checked = config.enabled,
-                onCheckedChange = if (config.id == ResolverConfigs.NATIVE_ID) null else onToggle,
-                enabled = config.id != ResolverConfigs.NATIVE_ID,
+                onCheckedChange = onToggle,
             )
         }
         Text(
-            if (config.id == ResolverConfigs.NATIVE_ID) "Built in · always first" else config.endpoint,
+            if (config.id == ResolverConfigs.NATIVE_ID) "Built in · first in priority" else config.endpoint,
             color = Color.White.copy(alpha = 0.55f), fontSize = 11.sp,
         )
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
