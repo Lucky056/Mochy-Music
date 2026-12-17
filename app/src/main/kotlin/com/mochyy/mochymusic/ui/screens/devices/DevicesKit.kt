@@ -68,22 +68,35 @@ interface DevicesEntryPoint {
 
 // lazily resolves link singletons so opening settings or player never starts the phone link accept thread until needed
 @Immutable
-class DevicesLink(private val entry: DevicesEntryPoint) {
-    // Mark only after the entry-point call has returned. The Hilt singleton is then cached,
-    // so observers may safely resolve RemoteControl without recursively requesting the host.
+class DevicesLink(
+    private val appContext: android.content.Context,
+    private val entry: DevicesEntryPoint,
+) {
     val host: PhoneLinkHost
         get() = entry.phoneLinkHost().also { PhoneLinkHost.markInstantiated() }
+
     val remote: RemoteControl
         get() = entry.remoteControl().also { PhoneLinkHost.markInstantiated() }
+
     val pairing: PhonePairing
         get() = entry.phonePairing().also { PhoneLinkHost.markInstantiated() }
+
+    val isActive: Boolean
+        get() = PhoneLinkHost.instantiated.value || PhoneLinkHost.hasPairedDevices(appContext)
+
+    val hostOrNull: PhoneLinkHost?
+        get() = if (isActive) host else null
+
+    val remoteOrNull: RemoteControl?
+        get() = if (isActive) remote else null
+}
 }
 
 @Composable
 fun rememberDevicesLink(): DevicesLink {
     val context = LocalContext.current.applicationContext
     return remember(context) {
-        DevicesLink(EntryPointAccessors.fromApplication(context, DevicesEntryPoint::class.java))
+        DevicesLink(context, EntryPointAccessors.fromApplication(context, DevicesEntryPoint::class.java))
     }
 }
 

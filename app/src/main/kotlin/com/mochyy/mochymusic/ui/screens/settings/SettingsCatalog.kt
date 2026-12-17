@@ -78,6 +78,7 @@ internal val LocalizedSettingsTitles = mapOf(
     "Animation" to R.string.appearance_animation,
     "Lyrics animation" to R.string.appearance_lyrics_animation,
     "Larp mode" to R.string.larp_mode,
+    "Preload mochy" to R.string.settings_preload_animations,
     "Haptics" to R.string.settings_haptics,
     "Haptic sensitivity" to R.string.settings_haptics_sensitivity,
     "Disable App Updates notice" to R.string.settings_updates_notice,
@@ -111,6 +112,7 @@ internal val LocalizedSettingsTitles = mapOf(
     "Audio Quality" to R.string.aq_page_title,
     "Use only studio version" to R.string.aq_studio_only,
     "Play low quality first to replace loading lossless file" to R.string.aq_fast_start_upgrade,
+    "Provider wait" to R.string.aq_provider_wait,
     "Streaming Order" to R.string.aq_streaming_order,
     "Download Order" to R.string.aq_download_order,
     "Modules" to R.string.settings_modules_category,
@@ -171,6 +173,7 @@ internal val SettingsIndex = listOf(
     // App behaviour
     SettingsEntry("App behaviour", "App behaviour", "general_settings", "general app language updates network data library privacy"),
     SettingsEntry("Larp mode", "App behaviour", "general_settings", "larp 67 flac 768 khz wadax atlantis dac hi-res lossless bit-perfect flex"),
+    SettingsEntry("Preload mochy", "App behaviour", "general_settings", "preload motion startup loading smooth transitions blur performance", R.string.settings_preload_animations),
     SettingsEntry("App language", "App behaviour", "general_settings", "language bahasa locale device system indonesia english translate", R.string.app_language),
     SettingsEntry("Haptics", "App behaviour", "general_settings", "haptics vibration tactile feedback touch buzz click feel disable off", R.string.settings_haptics),
     SettingsEntry("Haptic sensitivity", "App behaviour", "general_settings", "haptic sensitivity strength gentle strong vibration tactile intensity", R.string.settings_haptics_sensitivity),
@@ -225,6 +228,7 @@ internal val SettingsIndex = listOf(
     SettingsEntry("Audio Quality", "Audio Quality", "audio_quality", "bitrate stream high low medium auto lossless hi-res flac opus monochrome download order quality"),
     SettingsEntry("Use only studio version", "Audio Quality", "audio_quality", "music video mv omv audio studio album version skit official", R.string.aq_studio_only),
     SettingsEntry("Play low quality first to replace loading lossless file", "Audio Quality", "audio_quality", "fast start upgrade opus flac crossfade seamless lossless auto upgrade streaming", R.string.aq_fast_start_upgrade),
+    SettingsEntry("Provider wait", "Audio Quality", "audio_quality", "timeout wait slow loading monochrome provider seconds minute lossless", R.string.aq_provider_wait),
     SettingsEntry("Streaming Order", "Audio Quality", "audio_quality", "source provider order apple music monochrome youtube navidrome priority reorder", R.string.aq_streaming_order),
     SettingsEntry("Download Order", "Audio Quality", "audio_quality", "download source provider order unavailable fallback reorder", R.string.aq_download_order),
 

@@ -180,7 +180,6 @@ fun LyricsGlowLine(
     state: LyricsLineState,
     blurStage: Int,
     positionProvider: () -> Long,
-    accentColor: Color,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     subLine: String? = null,
@@ -305,8 +304,8 @@ fun LyricsGlowLine(
     val rowCoords = remember { arrayOfNulls<androidx.compose.ui.layout.LayoutCoordinates>(1) }
     val tapPadPx = with(androidx.compose.ui.platform.LocalDensity.current) { LyricsTapPadH.toPx() }
 
-    // a derived flag reading waveAmplitudeState.value, so the fade doesn't recompose the line on every frame
-    val waveLingers by remember(waveAmplitudeState) { derivedStateOf { waveAmplitudeState.value > 0.01f } }
+    // match HiddenCopyAlpha so lit and boosted layers stay allocated until softLightLine stops drawing the lit copy, preventing active->past flicker
+    val waveLingers by remember(waveAmplitudeState) { derivedStateOf { waveAmplitudeState.value > HiddenCopyAlpha } }
     val sweepActive = !words.isNullOrEmpty() && (state == LyricsLineState.ACTIVE || waveLingers)
     val karaokeActive = sweepActive && leadText.isNotEmpty()
     val litOrLingering = state == LyricsLineState.ACTIVE || waveLingers
@@ -1401,8 +1400,12 @@ private fun smoothstep(t: Float): Float {
 }
 
 // compiled once for every line: each line sets all its uniforms right before it builds its effect
-private var sharedBloomShader: Any? = null
-private var sharedLegacyShader: Any? = null
+internal val sharedBloomShader: Any? by lazy {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) createAgslShader(BloomAgsl) else null
+}
+internal val sharedLegacyShader: Any? by lazy {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) createAgslShader(LegacyWaveAgsl) else null
+}
 
 /** Style 1: the bloom pass. Skipped (no render effect at all) whenever nothing is glowing. */
 @Suppress("NewApi")
@@ -1416,13 +1419,7 @@ internal fun rememberBloomModifier(
     bleed: androidx.compose.ui.unit.Dp = MotionBleed,
     pixelScale: Float = 1f,
 ): Modifier {
-    val shader = remember {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            sharedBloomShader ?: createAgslShader(BloomAgsl).also { sharedBloomShader = it }
-        } else {
-            null
-        }
-    }
+    val shader = sharedBloomShader
     if (shader == null) return Modifier
 
     val cache = remember(highBloom, pixelScale) { WaveEffectCache() }
@@ -1505,13 +1502,7 @@ internal fun glowAround(centreX: Float, spanPx: Float, top: Float, bottom: Float
 @Suppress("NewApi")
 @Composable
 internal fun Modifier.sweepBloom(highBloom: Boolean, head: androidx.compose.ui.unit.Density.() -> SweepHeadGeometry?): Modifier {
-    val shader = remember {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            sharedBloomShader ?: createAgslShader(BloomAgsl).also { sharedBloomShader = it }
-        } else {
-            null
-        }
-    } ?: return this
+    val shader = sharedBloomShader ?: return this
     val cache = remember { WaveEffectCache() }
     return graphicsLayer {
         val at = head()
@@ -1554,13 +1545,7 @@ internal fun rememberLegacyWaveModifier(
     pixelScale: Float = 1f,
 ): Modifier {
 
-    val shader = remember {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            sharedLegacyShader ?: createAgslShader(LegacyWaveAgsl).also { sharedLegacyShader = it }
-        } else {
-            null
-        }
-    }
+    val shader = sharedLegacyShader
     if (shader == null) return Modifier
 
     val cache = remember(highBloom, pixelScale) { WaveEffectCache() }
