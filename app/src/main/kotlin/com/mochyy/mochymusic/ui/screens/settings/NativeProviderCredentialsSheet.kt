@@ -35,11 +35,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mochyy.mochymusic.constants.NativeSpotifyAccessTokenKey
 import com.mochyy.mochymusic.constants.NativeSpotifyClientIdKey
+import com.mochyy.mochymusic.constants.NativeSpotifyRefreshTokenKey
+import com.mochyy.mochymusic.constants.NativeSpotifyTokenExpiryKey
+import com.mochyy.mochymusic.constants.InnerTubeCookieKey
 import com.mochyy.mochymusic.constants.NativeTidalAccessTokenKey
 import com.mochyy.mochymusic.constants.NativeTidalClientIdKey
 import com.mochyy.mochymusic.constants.NativeYouTubeApiKey
 import com.mochyy.mochymusic.linkresolver.NativeProviderOAuth
 import com.mochyy.mochymusic.linkresolver.StreamingPlatform
+import com.mochyy.mochymusic.module.catalog.hasYouTubeAuthCookie
 import com.mochyy.mochymusic.ui.component.LocalZoomOutOverlayState
 import com.mochyy.mochymusic.ui.component.PopupSheetHandle
 import com.mochyy.mochymusic.ui.component.PopupSheetState
@@ -133,6 +137,10 @@ private fun NativeProviderCredentialsContent(provider: StreamingPlatform) {
     val context = LocalContext.current
     var spotifyClientId by rememberPreference(NativeSpotifyClientIdKey, "")
     var spotifyToken by rememberPreference(NativeSpotifyAccessTokenKey, "")
+    val spotifyRefreshToken by rememberPreference(NativeSpotifyRefreshTokenKey, "")
+    val spotifyTokenExpiry by rememberPreference(NativeSpotifyTokenExpiryKey, "")
+    val youtubeCookie by rememberPreference(InnerTubeCookieKey, "")
+    var showYouTubeAdvanced by remember { mutableStateOf(false) }
     var tidalClientId by rememberPreference(NativeTidalClientIdKey, "")
     var tidalToken by rememberPreference(NativeTidalAccessTokenKey, "")
     var youtubeApiKey by rememberPreference(NativeYouTubeApiKey, "")
@@ -150,11 +158,57 @@ private fun NativeProviderCredentialsContent(provider: StreamingPlatform) {
             fontSize = 13.sp,
         )
         when (provider) {
-            StreamingPlatform.YOUTUBE_MUSIC, StreamingPlatform.YOUTUBE -> CredentialTextField(
-                "YouTube Data API key", youtubeApiKey, { youtubeApiKey = it },
-                "Google Cloud API key", "https://developers.google.com/youtube/v3/getting-started",
-            )
-            StreamingPlatform.SPOTIFY -> ProviderCredentialGroup(
+            StreamingPlatform.YOUTUBE_MUSIC, StreamingPlatform.YOUTUBE -> Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text("Mochy YouTube account", color = Color.White, fontSize = 16.sp)
+                val youtubeSessionSaved = hasYouTubeAuthCookie(youtubeCookie)
+                Text(
+                    if (youtubeSessionSaved) "Saved YouTube session detected."
+                    else "No saved YouTube session detected. Catalog matching remains available; sign-in is optional.",
+                    color = if (youtubeSessionSaved) Color(0xFF9BE2B0) else Color.White.copy(alpha = 0.68f),
+                    fontSize = 13.sp,
+                )
+                Text(
+                    "This reflects Mochy's existing YouTube login session. No separate Google OAuth is needed, and this status does not enable or disable either YouTube destination.",
+                    color = Color.White.copy(alpha = 0.62f),
+                    fontSize = 12.sp,
+                )
+                Text(
+                    if (showYouTubeAdvanced) "Hide advanced options" else "Advanced options",
+                    color = Color.White.copy(alpha = 0.85f),
+                    fontSize = 13.sp,
+                    modifier = Modifier.clickable { showYouTubeAdvanced = !showYouTubeAdvanced }.padding(vertical = 6.dp),
+                )
+                if (showYouTubeAdvanced) {
+                    CredentialTextField(
+                        "YouTube Data API key (optional fallback)", youtubeApiKey, { youtubeApiKey = it },
+                        "Google Cloud API key", "https://developers.google.com/youtube/v3/getting-started",
+                    )
+                    Text(
+                        "Mochy's native catalog lookup is tried first. This key is only an optional fallback for YouTube Data API lookups.",
+                        color = Color.White.copy(alpha = 0.58f),
+                        fontSize = 12.sp,
+                    )
+                }
+            }
+            StreamingPlatform.SPOTIFY -> Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                val expiry = spotifyTokenExpiry.toLongOrNull() ?: 0L
+                val spotifyStatus = when {
+                    spotifyToken.isBlank() -> "Not connected"
+                    expiry <= 0L -> "Token saved — expiry not available"
+                    expiry > System.currentTimeMillis() -> "Token saved — not remotely revalidated"
+                    spotifyRefreshToken.isNotBlank() -> "Access token expired — refresh token is saved"
+                    else -> "Access token expired — reconnect required"
+                }
+                Text(
+                    "Status: $spotifyStatus",
+                    color = if (spotifyToken.isNotBlank() && (expiry <= 0L || expiry > System.currentTimeMillis() || spotifyRefreshToken.isNotBlank())) Color(0xFF9BE2B0) else Color.White.copy(alpha = 0.7f),
+                    fontSize = 13.sp,
+                )
+                ProviderCredentialGroup(
                 name = "Spotify",
                 description = "Enter your app Client ID. Register redirect URI mochy-native://oauth/spotify. Mochy uses OAuth Authorization Code with PKCE; do not enter a Client Secret.",
                 clientId = spotifyClientId, onClientId = { spotifyClientId = it },
@@ -162,7 +216,8 @@ private fun NativeProviderCredentialsContent(provider: StreamingPlatform) {
                 openDocs = { openProviderDocs(context, "https://developer.spotify.com/documentation/web-api") },
                 onConnect = { scope.launch { runCatching { NativeProviderOAuth.start(context, NativeProviderOAuth.Provider.SPOTIFY) }.onFailure { authMessage = it.message.orEmpty() } } },
                 onDisconnect = { scope.launch { NativeProviderOAuth.disconnect(context, NativeProviderOAuth.Provider.SPOTIFY); spotifyToken = "" } },
-            )
+                )
+            }
             StreamingPlatform.TIDAL -> ProviderCredentialGroup(
                 name = "TIDAL",
                 description = "Register redirect URI mochy-native://oauth/tidal. Catalog permissions depend on your developer access.",

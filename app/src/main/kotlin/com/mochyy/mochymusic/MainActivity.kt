@@ -16,6 +16,7 @@ import android.os.IBinder
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.animation.AnimatedVisibility
@@ -1808,11 +1809,27 @@ class MainActivity : ComponentActivity() {
         intent.data = null
         intent.removeExtra(Intent.EXTRA_TEXT)
         if (uri.scheme == "mochy-native" && uri.host == "oauth") {
+            val providerName = uri.lastPathSegment
+                ?.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
+                ?: "Provider"
             lifecycle.coroutineScope.launch(Dispatchers.IO) {
-                runCatching {
+                val result = runCatching {
                     com.mochyy.mochymusic.linkresolver.NativeProviderOAuth.handleCallback(this@MainActivity, uri)
-                }.onFailure { error ->
-                    withContext(Dispatchers.Main) { reportException(error) }
+                }
+                withContext(Dispatchers.Main) {
+                    val message = if (result.getOrDefault(false)) {
+                        "$providerName connected. Mochy saved the OAuth token."
+                    } else {
+                        val error = result.exceptionOrNull()?.message.orEmpty()
+                        if (error.contains("declined", ignoreCase = true) ||
+                            error.contains("access_denied", ignoreCase = true)
+                        ) {
+                            "$providerName connection cancelled."
+                        } else {
+                            "$providerName connection failed: ${error.ifBlank { "The callback could not be processed." }}"
+                        }
+                    }
+                    Toast.makeText(this@MainActivity, message, Toast.LENGTH_LONG).show()
                 }
             }
             return
