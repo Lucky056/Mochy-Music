@@ -74,7 +74,7 @@ class MochyNativeResolver(
             StreamingPlatform.APPLE_MUSIC -> searchApple(source)
             StreamingPlatform.DEEZER -> searchDeezer(source)
             StreamingPlatform.TIDAL -> searchTidal(source)
-            StreamingPlatform.SOUNDCLOUD -> null
+            StreamingPlatform.SOUNDCLOUD -> searchSoundCloudMusicBrainz(source)
             StreamingPlatform.YOUTUBE_MUSIC -> searchYouTubeMusic(source)
             StreamingPlatform.YOUTUBE -> searchYouTube(source)
             StreamingPlatform.PANDORA -> searchPandora(source)
@@ -394,6 +394,58 @@ class MochyNativeResolver(
         return findSpotifyRelationship(musicBrainzRecordings(query), source)
     }
 
+    /**
+     * MusicBrainz can expose a SoundCloud track URL as a recording relationship. This
+     * keyless route is intentionally conservative: it only accepts a relationship after
+     * the recording title, full artist credit, version and duration match the source.
+     */
+    private suspend fun searchSoundCloudMusicBrainz(source: TrackMetadata): ResolvedLink? {
+        val isrc = source.isrc
+        if (isrc != null) {
+            val match = findSoundCloudRelationship(musicBrainzRecordings("isrc:$isrc"), source)
+            if (match != null) return match
+        }
+
+        val title = source.title.replace("\"", "\\\"")
+        val artist = source.queryArtist.replace("\"", "\\\"")
+        val query = "recording:\"$title\" AND artist:\"$artist\""
+        return findSoundCloudRelationship(musicBrainzRecordings(query), source)
+    }
+
+    private suspend fun findSoundCloudRelationship(
+        recordings: List<JsonElement>,
+        source: TrackMetadata,
+    ): ResolvedLink? {
+        for (recording in recordings.take(10)) {
+            val id = recording.string("id") ?: continue
+            val details = musicBrainzGetJson(
+                "https://musicbrainz.org/ws/2/recording/" + encodePath(id) + "?inc=url-rels&fmt=json"
+            ) ?: continue
+
+            val title = details.string("title") ?: continue
+            val artist = recordingArtistCredit(details) ?: continue
+            val duration = details.long("length")
+            if (!isMusicBrainzMetadataMatch(source, title, artist, duration)) continue
+
+            val soundCloudUrl = details.array("relations").orEmpty().firstNotNullOfOrNull { relation ->
+                val resource = relation.objectAt("url")?.string("resource")
+                    ?: return@firstNotNullOfOrNull null
+                resource.takeIf(::isSoundCloudTrackUrl)
+            } ?: continue
+
+            return ResolvedLink(
+                platform = StreamingPlatform.SOUNDCLOUD,
+                url = soundCloudUrl,
+                title = title,
+                artist = artist,
+                exact = true,
+                via = "musicbrainz_relationship",
+                resolver = name,
+            )
+        }
+        return null
+    }
+
     private suspend fun musicBrainzRecordings(query: String): List<JsonElement> {
         val json = musicBrainzGetJson(
             "https://musicbrainz.org/ws/2/recording?query=${encode(query)}&fmt=json&limit=10"
@@ -462,6 +514,16 @@ class MochyNativeResolver(
         uri.scheme.equals("https", ignoreCase = true) &&
             uri.host.equals("open.spotify.com", ignoreCase = true) &&
             uri.path.orEmpty().matches(Regex("/track/[A-Za-z0-9]+/?"))
+    }.getOrDefault(false)
+
+    private fun isSoundCloudTrackUrl(value: String): Boolean = runCatching {
+        val uri = URI(value)
+        val host = uri.host.orEmpty().lowercase(Locale.ROOT)
+        val segments = uri.path.orEmpty().split('/').filter { it.isNotBlank() }
+        uri.scheme.equals("https", ignoreCase = true) &&
+            (host == "soundcloud.com" || host == "www.soundcloud.com") &&
+            segments.size == 2 &&
+            segments.all { it.matches(Regex("[A-Za-z0-9_.-]+")) }
     }.getOrDefault(false)
 
     private fun spotifySearchFallbackUrl(source: TrackMetadata): String {

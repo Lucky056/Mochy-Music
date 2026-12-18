@@ -70,8 +70,6 @@ private val resolverProviderPlatforms = listOf(
     StreamingPlatform.YOUTUBE,
     StreamingPlatform.PANDORA,
     StreamingPlatform.AMAZON_MUSIC,
-    StreamingPlatform.BEATPORT,
-    StreamingPlatform.BANDCAMP,
 )
 
 private sealed interface Lookup {
@@ -146,8 +144,6 @@ private fun StreamingProviderContent(session: SongShareSession, sourceUrl: Strin
     val (youtubeVisible) = rememberPreference(StreamingProviderVisibilityKey(StreamingPlatform.YOUTUBE.id), true)
     val (pandoraVisible) = rememberPreference(StreamingProviderVisibilityKey(StreamingPlatform.PANDORA.id), true)
     val (amazonVisible) = rememberPreference(StreamingProviderVisibilityKey(StreamingPlatform.AMAZON_MUSIC.id), true)
-    val (beatportVisible) = rememberPreference(StreamingProviderVisibilityKey(StreamingPlatform.BEATPORT.id), true)
-    val (bandcampVisible) = rememberPreference(StreamingProviderVisibilityKey(StreamingPlatform.BANDCAMP.id), true)
     val visibleProviders = buildSet {
         if (spotifyVisible) add(StreamingPlatform.SPOTIFY)
         if (appleVisible) add(StreamingPlatform.APPLE_MUSIC)
@@ -158,8 +154,6 @@ private fun StreamingProviderContent(session: SongShareSession, sourceUrl: Strin
         if (youtubeVisible) add(StreamingPlatform.YOUTUBE)
         if (pandoraVisible) add(StreamingPlatform.PANDORA)
         if (amazonVisible) add(StreamingPlatform.AMAZON_MUSIC)
-        if (beatportVisible) add(StreamingPlatform.BEATPORT)
-        if (bandcampVisible) add(StreamingPlatform.BANDCAMP)
     }
     val visiblePlatforms = resolverProviderPlatforms.filter { it in visibleProviders }
     val defaultProvider = visiblePlatforms.firstOrNull { it.id == lastProvider } ?: visiblePlatforms.firstOrNull()

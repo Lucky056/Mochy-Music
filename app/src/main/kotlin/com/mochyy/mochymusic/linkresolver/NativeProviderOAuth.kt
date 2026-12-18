@@ -17,6 +17,7 @@ import com.mochyy.mochymusic.constants.NativeSpotifyRefreshTokenKey
 import com.mochyy.mochymusic.constants.NativeSpotifyOAuthStateKey
 import com.mochyy.mochymusic.constants.NativeSpotifyOAuthVerifierKey
 import com.mochyy.mochymusic.constants.NativeSpotifyTokenExpiryKey
+import com.mochyy.mochymusic.constants.NativeSpotifyAccountNameKey
 import com.mochyy.mochymusic.constants.NativeTidalClientIdKey
 import com.mochyy.mochymusic.constants.NativeTidalAccessTokenKey
 import com.mochyy.mochymusic.constants.NativeTidalRefreshTokenKey
@@ -104,6 +105,7 @@ object NativeProviderOAuth {
             .appendQueryParameter("code_challenge_method", "S256")
             .appendQueryParameter("code_challenge", challenge)
             .apply {
+                if (provider == Provider.SPOTIFY) appendQueryParameter("scope", "user-read-private")
                 if (provider == Provider.TIDAL) appendQueryParameter("scope", "r_usr")
                 if (provider == Provider.SOUNDCLOUD) appendQueryParameter("display", "popup")
             }
@@ -145,6 +147,10 @@ object NativeProviderOAuth {
         val form = formBuilder.build()
         val json = postToken(provider, form)
         saveTokens(store, provider, json)
+        if (provider == Provider.SPOTIFY) {
+            // Profile lookup is display-only; a profile endpoint failure must not undo OAuth success.
+            runCatching { saveSpotifyAccountName(store, json.optString("access_token")) }
+        }
         return true
     }
 
@@ -174,6 +180,7 @@ object NativeProviderOAuth {
         context.applicationContext.dataStore.edit {
             it.remove(accessKey(provider)); it.remove(refreshKey(provider)); it.remove(expiryKey(provider))
             it.remove(stateKey(provider)); it.remove(verifierKey(provider))
+            if (provider == Provider.SPOTIFY) it.remove(NativeSpotifyAccountNameKey)
         }
     }
 
@@ -194,9 +201,34 @@ object NativeProviderOAuth {
         require(access.isNotBlank()) { "Provider returned no access token." }
         val expires = json.optLong("expires_in", 0L).let { if (it > 0) System.currentTimeMillis() + it * 1000 else 0L }
         store.edit {
+            if (provider == Provider.SPOTIFY) it.remove(NativeSpotifyAccountNameKey)
             it[accessKey(provider)] = access
             json.optString("refresh_token").takeIf(String::isNotBlank)?.let { token -> it[refreshKey(provider)] = token }
             it[expiryKey(provider)] = expires.toString()
+        }
+    }
+
+    private suspend fun saveSpotifyAccountName(
+        store: androidx.datastore.core.DataStore<androidx.datastore.preferences.core.Preferences>,
+        accessToken: String,
+    ) = withContext(Dispatchers.IO) {
+        if (accessToken.isBlank()) return@withContext
+        val request = Request.Builder()
+            .url("https://api.spotify.com/v1/me")
+            .get()
+            .header("Authorization", "Bearer $accessToken")
+            .header("Accept", "application/json")
+            .build()
+        val accountName = runCatching {
+            http.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@use null
+                val profile = JSONObject(response.body?.string().orEmpty())
+                profile.optString("display_name").takeIf { it.isNotBlank() }
+                    ?: profile.optString("id").takeIf { it.isNotBlank() }
+            }
+        }.getOrNull()
+        if (!accountName.isNullOrBlank()) {
+            store.edit { it[NativeSpotifyAccountNameKey] = accountName }
         }
     }
 

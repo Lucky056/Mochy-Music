@@ -37,6 +37,7 @@ import com.mochyy.mochymusic.constants.NativeSpotifyAccessTokenKey
 import com.mochyy.mochymusic.constants.NativeSpotifyClientIdKey
 import com.mochyy.mochymusic.constants.NativeSpotifyRefreshTokenKey
 import com.mochyy.mochymusic.constants.NativeSpotifyTokenExpiryKey
+import com.mochyy.mochymusic.constants.NativeSpotifyAccountNameKey
 import com.mochyy.mochymusic.constants.InnerTubeCookieKey
 import com.mochyy.mochymusic.constants.NativeTidalAccessTokenKey
 import com.mochyy.mochymusic.constants.NativeTidalClientIdKey
@@ -55,13 +56,9 @@ import kotlinx.coroutines.launch
 
 private val nativeCredentialProviders = listOf(
     StreamingPlatform.SPOTIFY,
-    StreamingPlatform.APPLE_MUSIC,
-    StreamingPlatform.DEEZER,
     StreamingPlatform.TIDAL,
-    StreamingPlatform.SOUNDCLOUD,
     StreamingPlatform.YOUTUBE_MUSIC,
     StreamingPlatform.YOUTUBE,
-    StreamingPlatform.PANDORA,
 )
 
 /** Provider directory. Each provider opens its own graphical configuration page. */
@@ -139,6 +136,7 @@ private fun NativeProviderCredentialsContent(provider: StreamingPlatform) {
     var spotifyToken by rememberPreference(NativeSpotifyAccessTokenKey, "")
     val spotifyRefreshToken by rememberPreference(NativeSpotifyRefreshTokenKey, "")
     val spotifyTokenExpiry by rememberPreference(NativeSpotifyTokenExpiryKey, "")
+    val spotifyAccountName by rememberPreference(NativeSpotifyAccountNameKey, "")
     val youtubeCookie by rememberPreference(InnerTubeCookieKey, "")
     var showYouTubeAdvanced by remember { mutableStateOf(false) }
     var tidalClientId by rememberPreference(NativeTidalClientIdKey, "")
@@ -198,7 +196,9 @@ private fun NativeProviderCredentialsContent(provider: StreamingPlatform) {
                 val expiry = spotifyTokenExpiry.toLongOrNull() ?: 0L
                 val spotifyStatus = when {
                     spotifyToken.isBlank() -> "Not connected"
+                    expiry <= 0L && spotifyAccountName.isNotBlank() -> "Connected as $spotifyAccountName"
                     expiry <= 0L -> "Token saved — expiry not available"
+                    expiry > System.currentTimeMillis() && spotifyAccountName.isNotBlank() -> "Connected as $spotifyAccountName"
                     expiry > System.currentTimeMillis() -> "Token saved — not remotely revalidated"
                     spotifyRefreshToken.isNotBlank() -> "Access token expired — refresh token is saved"
                     else -> "Access token expired — reconnect required"

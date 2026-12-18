@@ -82,8 +82,6 @@ private val resolverProviders = listOf(
     StreamingPlatform.YOUTUBE,
     StreamingPlatform.PANDORA,
     StreamingPlatform.AMAZON_MUSIC,
-    StreamingPlatform.BEATPORT,
-    StreamingPlatform.BANDCAMP,
 )
 
 /** Native is fixed first; custom personal Kurl-compatible endpoints can be enabled and reordered. */

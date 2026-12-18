@@ -194,6 +194,7 @@ val NativeSpotifyRefreshTokenKey = stringPreferencesKey("nativeSpotifyRefreshTok
 val NativeSpotifyOAuthStateKey = stringPreferencesKey("nativeSpotifyOAuthState")
 val NativeSpotifyOAuthVerifierKey = stringPreferencesKey("nativeSpotifyOAuthVerifier")
 val NativeSpotifyTokenExpiryKey = stringPreferencesKey("nativeSpotifyTokenExpiry")
+val NativeSpotifyAccountNameKey = stringPreferencesKey("nativeSpotifyAccountName")
 val NativeTidalClientIdKey = stringPreferencesKey("nativeTidalClientId")
 val NativeTidalAccessTokenKey = stringPreferencesKey("nativeTidalAccessToken")
 val NativeTidalRefreshTokenKey = stringPreferencesKey("nativeTidalRefreshToken")
