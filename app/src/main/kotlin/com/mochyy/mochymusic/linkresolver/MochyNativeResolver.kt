@@ -354,15 +354,36 @@ class MochyNativeResolver(
     }
 
     private suspend fun searchSpotify(source: TrackMetadata): ResolvedLink? {
-        val token = spotifyToken()
-        if (token == null) return searchSpotifyMusicBrainz(source)
-        val queries = listOfNotNull(source.isrc?.let { "isrc:$it" }, "${source.title} ${source.queryArtist}").distinct()
+        // OAuth is optional. A missing, expired, or rejected token must never disable
+        // the keyless MusicBrainz relationship lookup.
+        val spotifyMatch = try {
+            val token = spotifyToken() ?: return searchSpotifyMusicBrainzSafely(source)
+            searchSpotifyCatalog(source, token)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            logSpotifyLookupFailure("Spotify catalog lookup failed", e)
+            null
+        }
+
+        return spotifyMatch ?: searchSpotifyMusicBrainzSafely(source)
+    }
+
+    private suspend fun searchSpotifyCatalog(source: TrackMetadata, token: String): ResolvedLink? {
+        val cleanedTitle = spotifySearchTitle(source.title)
+        val queries = listOfNotNull(
+            source.isrc?.let { "isrc:$it" },
+            listOf(cleanedTitle, source.artist).filter { it.isNotBlank() }.joinToString(" ").takeIf { it.isNotBlank() },
+            listOf(cleanedTitle, source.queryArtist).filter { it.isNotBlank() }.joinToString(" ").takeIf { it.isNotBlank() },
+        ).distinct()
         val items = queries.flatMap { query ->
-            getJson("https://api.spotify.com/v1/search?q=${encode(query)}&type=track&limit=10&market=US", mapOf("Authorization" to "Bearer $token"))
+            getJson("https://api.spotify.com/v1/search?q=${encode(query)}&type=track&limit=50&market=US", mapOf("Authorization" to "Bearer $token"))
                 ?.objectAt("tracks")?.array("items").orEmpty()
         }.distinctBy { it.string("id") }
         val best = items.mapNotNull { item ->
-            val url = item.objectAt("external_urls")?.string("spotify")?.takeIf(::isSafeLink) ?: return@mapNotNull null
+            val id = item.string("id")?.takeIf { it.matches(Regex("[A-Za-z0-9]{22}")) }
+                ?: return@mapNotNull null
+            val url = "https://open.spotify.com/track/$id"
             val title = item.string("name") ?: return@mapNotNull null
             val artist = runCatching { item.jsonObject["artists"]?.jsonArray }
                 .getOrNull()?.joinToString(", ") { it.jsonObject["name"]?.jsonPrimitive?.content.orEmpty() }.orEmpty()
@@ -370,10 +391,38 @@ class MochyNativeResolver(
             val duration = item.long("duration_ms")
             if (!isVerifiedRecordingMatch(source, title, artist, duration, isrc)) return@mapNotNull null
             Candidate(url, title, artist, score(source, title, artist, duration), source.isrc != null && isrc == source.isrc)
-        }.maxByOrNull { it.score }
+        }.maxByOrNull { it.score } ?: return null
 
-        if (best == null) return searchSpotifyMusicBrainz(source)
-        return ResolvedLink(StreamingPlatform.SPOTIFY, best.url, best.title, best.artist, true, if (best.isrcMatched) "isrc" else "mochy_native_catalog", name)
+        return ResolvedLink(
+            StreamingPlatform.SPOTIFY, best.url, best.title, best.artist, true,
+            if (best.isrcMatched) "isrc" else "mochy_native_catalog", name,
+        )
+    }
+
+    private suspend fun searchSpotifyMusicBrainzSafely(source: TrackMetadata): ResolvedLink? = try {
+        searchSpotifyMusicBrainz(source)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        logSpotifyLookupFailure("Spotify MusicBrainz fallback failed", e)
+        null
+    }
+
+    private fun logSpotifyLookupFailure(message: String, error: Exception) {
+        if (context?.dataStore?.get(ResolverDiagnosticsKey, false) == true) {
+            Timber.tag("LinkResolver").w(error, message)
+        }
+    }
+
+    private fun spotifySearchTitle(title: String): String {
+        val withoutBracketedFeature = title.replace(
+            Regex("""\s*[\(\[]\s*(?:feat(?:uring)?\.?|ft\.?)\s+[^)\]]*[\)\]]""", RegexOption.IGNORE_CASE),
+            "",
+        )
+        return withoutBracketedFeature.replace(
+            Regex("""\s+[-–—]\s+(?:feat(?:uring)?\.?|ft\.?)\s+.*$""", RegexOption.IGNORE_CASE),
+            "",
+        ).trim()
     }
 
     /**
@@ -527,10 +576,10 @@ class MochyNativeResolver(
     }.getOrDefault(false)
 
     private fun spotifySearchFallbackUrl(source: TrackMetadata): String {
-        val query = source.isrc?.let { "isrc:$it" }
-            ?: listOf(source.title, source.queryArtist)
-                .filter { it.isNotBlank() }.joinToString(" ")
-        return "https://open.spotify.com/search/${encodePath(query)}"
+        val title = spotifySearchTitle(source.title)
+        val query = listOf(title, source.artist).filter { it.isNotBlank() }.joinToString(" ")
+            .ifBlank { source.isrc?.let { "isrc:$it" }.orEmpty() }
+        return "https://open.spotify.com/search/results/${encodePath(query)}"
     }
 
     private suspend fun searchTidal(source: TrackMetadata): ResolvedLink? {
@@ -809,7 +858,7 @@ class MochyNativeResolver(
         return when (target) {
             // Spotify treats this path as a search query. URLEncoder's '+' is a form-body
             // encoding and can be interpreted literally in a URL path, so use %20 for spaces.
-            StreamingPlatform.SPOTIFY -> "https://open.spotify.com/search/${encodePath("$title $artist")}"
+            StreamingPlatform.SPOTIFY -> "https://open.spotify.com/search/results/${encodePath("$title $artist")}"
             StreamingPlatform.APPLE_MUSIC -> "https://music.apple.com/us/search?term=$query"
             StreamingPlatform.YOUTUBE_MUSIC -> "https://music.youtube.com/search?q=$query"
             StreamingPlatform.YOUTUBE -> "https://www.youtube.com/results?search_query=$query"
