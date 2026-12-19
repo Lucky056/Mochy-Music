@@ -97,6 +97,9 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
@@ -824,49 +827,25 @@ class MainActivity : ComponentActivity() {
                     },
                 )
 
-                LaunchedEffect(playerConnection) {
-                    val player = playerConnection?.player ?: return@LaunchedEffect
-                    if (player.currentMediaItem == null) {
-                        if (!playerBottomSheetState.isDismissed) {
-                            playerBottomSheetState.dismiss()
-                        }
-                    } else {
-                        if (playerBottomSheetState.isDismissed) {
-                            playerBottomSheetState.collapseSoft()
-                        }
-                    }
-                }
-
-                // the steered device's song brings the mini player up even with nothing of this phone's own loaded, and it goes again once steering stops
+                val currentPlayerBottomSheetState by androidx.compose.runtime.rememberUpdatedState(playerBottomSheetState)
+                // keep the mini player in sync with whichever song is loaded (this phone's or a steered device's), including when a persisted queue finishes restoring while a dismiss is still animating
                 LaunchedEffect(playerConnection) {
                     val connection = playerConnection ?: return@LaunchedEffect
-                    connection.steeredSongId.collect { song ->
-                        when {
-                            song != null -> if (playerBottomSheetState.isDismissed) playerBottomSheetState.collapseSoft()
-                            connection.player.currentMediaItem == null -> if (!playerBottomSheetState.isDismissed) playerBottomSheetState.dismiss()
-                        }
-                    }
-                }
-
-                DisposableEffect(playerConnection, playerBottomSheetState) {
-                    val player = playerConnection?.player ?: return@DisposableEffect onDispose { }
-                    val listener = object : Player.Listener {
-                        override fun onMediaItemTransition(
-                            mediaItem: MediaItem?,
-                            reason: Int,
-                        ) {
-                            if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED &&
-                                mediaItem != null &&
-                                playerBottomSheetState.isDismissed
-                            ) {
-                                playerBottomSheetState.collapseSoft()
+                    kotlinx.coroutines.flow.combine(
+                        connection.mediaMetadata,
+                        connection.steeredSongId,
+                    ) { meta, steered -> meta != null || steered != null }
+                        .distinctUntilChanged()
+                        .collect { hasSong ->
+                            val sheet = currentPlayerBottomSheetState
+                            if (hasSong) {
+                                if (sheet.isDismissed || sheet.isDismissedOrDismissing) {
+                                    sheet.collapseSoft()
+                                }
+                            } else if (!sheet.isDismissed && !sheet.isDismissedOrDismissing) {
+                                sheet.dismiss()
                             }
                         }
-                    }
-                    player.addListener(listener)
-                    onDispose {
-                        player.removeListener(listener)
-                    }
                 }
 
                 val coroutineScope = rememberCoroutineScope()
@@ -1208,11 +1187,24 @@ class MainActivity : ComponentActivity() {
                                         }
 
                                         if (!hideAppChrome.value) {
+                                        // the player comes in front once the bar has faded out at 0.6, so a tap on its lyrics line never lands on the hidden tabs; read in placement so the flip doesn't recompose this screen
+                                        val playerAboveChrome = remember(playerBottomSheetState) {
+                                            derivedStateOf { playerBottomSheetState.progress >= 0.6f }
+                                        }
                                         // the bar slides away as the player opens, and freezes translation past 0.6 once alpha reaches 0 so invisible chrome stops moving and firing layout callbacks
                                         val barMotion = Modifier
                                             .align(Alignment.BottomCenter)
                                             .launchRise(order = 3)
                                             .height(bottomInset + navPadding)
+                                            // the fading tabs ignore taps once the player starts opening, checked as each touch comes in
+                                            .pointerInput(playerBottomSheetState) {
+                                                awaitPointerEventScope {
+                                                    while (true) {
+                                                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                                                        if (playerBottomSheetState.progress > 0.01f) event.changes.forEach { it.consume() }
+                                                    }
+                                                }
+                                            }
                                             .graphicsLayer {
                                                 val progress = playerBottomSheetState.progress.coerceIn(0f, 1f)
                                                 val a = (1f - progress / 0.6f).coerceIn(0f, 1f)
@@ -1248,6 +1240,12 @@ class MainActivity : ComponentActivity() {
                                                 navController = navController,
                                                 pureBlack = pureBlack,
                                                 modifier = Modifier
+                                                    .layout { measurable, constraints ->
+                                                        val placeable = measurable.measure(constraints)
+                                                        layout(placeable.width, placeable.height) {
+                                                            placeable.place(0, 0, zIndex = if (playerAboveChrome.value) 1f else 0f)
+                                                        }
+                                                    }
                                                     .launchRise(order = 3)
                                                     .then(
                                                         if (foldsMini) {
@@ -1533,6 +1531,8 @@ class MainActivity : ComponentActivity() {
 
                     // action feedback ("Added to Queue", "Undo"...) drops in over the sheets too
                     com.mochyy.mochymusic.ui.component.TopToastHost()
+
+                    com.mochyy.mochymusic.ui.player.info.CacheFloatieHost()
 
                     // a module's site check (monochrome's) comes up here only when it wants a tap
                     com.mochyy.mochymusic.ui.component.WebCheckCardHost()
