@@ -44,7 +44,6 @@ import com.mochyy.mochymusic.constants.HapticsEnabledKey
 import com.mochyy.mochymusic.constants.HideUpdateNoticeKey
 import com.mochyy.mochymusic.constants.LarpLevelKey
 import com.mochyy.mochymusic.constants.LarpModeKey
-import com.mochyy.mochymusic.constants.LinkResolversKey
 import com.mochyy.mochymusic.constants.LocalSongAutoMetadataKey
 import com.mochyy.mochymusic.constants.OfflineModeKey
 import com.mochyy.mochymusic.constants.PauseSearchHistoryKey
@@ -56,7 +55,6 @@ import com.mochyy.mochymusic.constants.YtReportPlaysKey
 import com.mochyy.mochymusic.core.updater.saveUpdateNotificationsSetting
 import com.mochyy.mochymusic.i18n.AppLanguage
 import com.mochyy.mochymusic.i18n.activityOrNull
-import com.mochyy.mochymusic.linkresolver.ResolverConfigs
 import com.mochyy.mochymusic.ui.component.AppSwitch
 import com.mochyy.mochymusic.ui.component.HapticCue
 import com.mochyy.mochymusic.ui.component.LocalMochyHaptics
@@ -410,10 +408,8 @@ private fun recommendationItems(): List<SettingsItem> {
 // the "Share to streaming apps" row and the resolvers behind it; the resolvers row only shows while the feature is on
 @Composable
 private fun streamingShareItems(): List<SettingsItem> {
-    val (enabled, setEnabled) = rememberPreference(ShareToStreamingAppsKey, defaultValue = false)
-    val (stored, setStored) = rememberPreference(LinkResolversKey, defaultValue = "")
+    val (enabled, setEnabled) = rememberPreference(ShareToStreamingAppsKey, defaultValue = true)
     val overlay = LocalZoomOutOverlayState.current
-    val resolvers = remember(stored) { ResolverConfigs.decode(stored) }
     val title = stringResource(R.string.settings_share_streaming_title)
     val resolversTitle = stringResource(R.string.settings_link_resolvers_title)
     return listOf(
@@ -431,12 +427,12 @@ private fun streamingShareItems(): List<SettingsItem> {
             title = { Text(resolversTitle) },
             highlightKey = "Link resolvers",
             searchText = resolversTitle,
-            descriptionText = stringResource(R.string.settings_link_resolvers_desc, resolvers.count { it.enabled }, resolvers.size),
+            descriptionText = stringResource(R.string.settings_link_resolvers_desc),
             icon = rememberVectorPainter(Icons.AutoMirrored.Rounded.Sort),
             iconShape = CircleShape,
             isVisible = enabled,
             isSubOption = true,
-            onClick = { overlay.showLinkResolversSheet(resolvers) { setStored(ResolverConfigs.encode(it)) } },
+            onClick = { overlay.showLinkResolversSheet() },
         ),
     )
 }

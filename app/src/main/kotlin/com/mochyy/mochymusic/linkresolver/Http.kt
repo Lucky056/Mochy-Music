@@ -21,6 +21,7 @@ data class HttpRequest(
     val url: String,
     val body: String? = null,
     val headers: Map<String, String> = emptyMap(),
+    val contentType: String = "application/json; charset=utf-8",
 )
 
 data class HttpResponse(val code: Int, val body: String)
@@ -47,7 +48,7 @@ class OkHttpTransport(
             return@suspendCancellableCoroutine
         }
         request.headers.forEach { (k, v) -> builder.header(k, v) }
-        val body = request.body?.toRequestBody("application/json; charset=utf-8".toMediaType())
+        val body = request.body?.toRequestBody(request.contentType.toMediaType())
         builder.method(request.method, body)
         val call = client.newCall(builder.build())
         cont.invokeOnCancellation { call.cancel() }
